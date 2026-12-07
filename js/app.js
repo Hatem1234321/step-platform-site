@@ -1,5 +1,5 @@
 // ================= إعدادات Supabase والمصادقة =================
-const SUPABASE_URL = 'https://tucbszsepxqcfpmhymnw.supabase.co/rest/v1/';
+const SUPABASE_URL = 'https://tucbszsepxqcfpmhymnw.supabase.co';
 const SUPABASE_ANON_KEY = 'sb_publishable_5JWAuDLjBkpvsefbZxeR7A_8UqpsYeV';
 
 const LOCAL_PROGRESS_KEY = 'step_platform_local_progress';
@@ -10,6 +10,7 @@ let sbClient = null;
 let currentUser = null;
 let isSyncingFromCloud = false;
 let cloudSyncTimer = null;
+let guestEnteredSetup = false;
 
 if (window.supabase && typeof window.supabase.createClient === 'function') {
   sbClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
@@ -178,8 +179,35 @@ async function signOutUser() {
     console.error('فشل تسجيل الخروج:', error.message);
     showToast('تعذر تسجيل الخروج.');
   } else {
+    guestEnteredSetup = false;
+    updateAuthUI(null);
     showToast('تم تسجيل الخروج؛ بياناتك المحلية محفوظة على الجهاز.');
   }
+}
+
+function setOnboardingStep(stepName) {
+  const authGate = document.getElementById('authGateStep');
+  const profileSetup = document.getElementById('profileSetupStep');
+  if (!authGate || !profileSetup) return;
+
+  const showProfile =
+    stepName === 'profile' ||
+    Boolean(currentUser) ||
+    guestEnteredSetup ||
+    Boolean(state.profile?.name);
+
+  authGate.classList.toggle('hidden', showProfile);
+  profileSetup.classList.toggle('hidden', !showProfile);
+}
+
+function proceedToProfileSetup() {
+  guestEnteredSetup = true;
+  setOnboardingStep('profile');
+}
+
+function backToAuthGate() {
+  guestEnteredSetup = false;
+  setOnboardingStep('auth');
 }
 
 function updateAuthUI(user) {
@@ -187,17 +215,21 @@ function updateAuthUI(user) {
   const loginBtn = document.getElementById('google-login-btn');
   const logoutBtn = document.getElementById('logout-btn');
 
-  if (!statusEl || !loginBtn || !logoutBtn) return;
-
   if (user) {
-    statusEl.textContent = user.email || 'حساب Google متصل';
-    loginBtn.style.display = 'none';
-    logoutBtn.style.display = 'inline-block';
-  } else {
-    statusEl.textContent = 'وضع الزائر (محلي)';
-    loginBtn.style.display = 'inline-block';
-    logoutBtn.style.display = 'none';
+    guestEnteredSetup = true;
   }
+
+  if (statusEl) {
+    statusEl.textContent = user ? (user.email || 'حساب Google متصل') : 'وضع الزائر (محلي)';
+  }
+  if (loginBtn) {
+    loginBtn.style.display = user ? 'none' : 'block';
+  }
+  if (logoutBtn) {
+    logoutBtn.style.display = user ? 'block' : 'none';
+  }
+
+  setOnboardingStep(user || guestEnteredSetup ? 'profile' : 'auth');
 }
 
 async function initAuthAndCloudSync() {
@@ -702,6 +734,7 @@ function syncScreens() {
     const dateEl = document.getElementById('examDateInput');
     if (nameEl) nameEl.value = state.profile.name || '';
     if (dateEl) dateEl.value = state.profile.examDate || '';
+    setOnboardingStep('auth');
     applySectionFade();
   } else {
     onboarding.classList.add('hidden');
