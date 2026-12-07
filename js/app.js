@@ -11,11 +11,37 @@ let currentUser = null;
 let isSyncingFromCloud = false;
 let cloudSyncTimer = null;
 let guestEnteredSetup = false;
+let authMode = 'login'; // 'login' | 'signup'
 
 if (window.supabase && typeof window.supabase.createClient === 'function') {
-  sbClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+  sbClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
+    global: {
+      headers: {
+        apikey: SUPABASE_ANON_KEY,
+        Authorization: `Bearer ${SUPABASE_ANON_KEY}`
+      }
+    }
+  });
   window.sbClient = sbClient;
 }
+
+// دالة مساعدة لأي طلب fetch يدوي إلى Supabase لضمان وجود apikey دائماً
+async function supabaseRestFetch(path, options = {}) {
+  const sessionResp = sbClient ? await sbClient.auth.getSession() : { data: { session: null } };
+  const token = sessionResp?.data?.session?.access_token || SUPABASE_ANON_KEY;
+  const cleanPath = path.startsWith('/') ? path : `/${path}`;
+
+  return fetch(`${SUPABASE_URL}${cleanPath}`, {
+    ...options,
+    headers: {
+      apikey: SUPABASE_ANON_KEY,
+      Authorization: `Bearer ${token}`,
+      'Content-Type': 'application/json',
+      ...(options.headers || {})
+    }
+  });
+}
+window.supabaseRestFetch = supabaseRestFetch;
 
 function sanitizeStateObject(rawState) {
   const def = getDefaultState();
@@ -145,7 +171,7 @@ async function applyCloudProgressToPlatform(user) {
 
 async function syncProgressNow() {
   if (!currentUser) {
-    showToast('سجّل دخولك بحساب Google أولاً للمزامنة السحابية.');
+    showToast('سجّل دخولك أولاً للمزامنة السحابية.');
     return;
   }
   await saveProgressToCloud(state);
@@ -168,6 +194,99 @@ async function signInWithGoogle() {
   if (error) {
     console.error('فشل تسجيل الدخول عبر Google:', error.message);
     showToast('تعذر بدء تسجيل الدخول عبر Google.');
+  }
+}
+
+function setEmailAuthMode(mode) {
+  authMode = mode === 'signup' ? 'signup' : 'login';
+  const loginTab = document.getElementById('emailTabLogin');
+  const signupTab = document.getElementById('emailTabSignup');
+  const submitBtn = document.getElementById('emailAuthSubmitBtn');
+
+  if (loginTab) {
+    loginTab.className = `flex-1 py-2 px-3 rounded-lg text-xs font-bold cursor-pointer transition ${authMode === 'login' ? 'accent-btn' : 'subtle-box'}`;
+  }
+  if (signupTab) {
+    signupTab.className = `flex-1 py-2 px-3 rounded-lg text-xs font-bold cursor-pointer transition ${authMode === 'signup' ? 'accent-btn' : 'subtle-box'}`;
+  }
+  if (submitBtn) {
+    submitBtn.textContent = authMode === 'signup' ? 'إنشاء حساب جديد' : 'تسجيل الدخول';
+  }
+  applySectionFade();
+}
+
+async function handleEmailPasswordSubmit(e) {
+  if (e) e.preventDefault();
+  if (!sbClient) {
+    showToast('مكتبة Supabase غير متاحة حالياً.');
+    return;
+  }
+
+  const emailEl = document.getElementById('authEmailInput');
+  const passEl = document.getElementById('authPasswordInput');
+  const submitBtn = document.getElementById('emailAuthSubmitBtn');
+
+  const email = emailEl ? emailEl.value.trim() : '';
+  const password = passEl ? passEl.value : '';
+
+  if (!email || !password) {
+    showToast('أدخل البريد الإلكتروني وكلمة المرور.');
+    return;
+  }
+
+  if (password.length < 6) {
+    showToast('كلمة المرور يجب أن تكون 6 أحرف على الأقل.');
+    return;
+  }
+
+  if (submitBtn) submitBtn.disabled = true;
+
+  try {
+    if (authMode === 'signup') {
+      const { data, error } = await sbClient.auth.signUp({
+        email,
+        password,
+        options: {
+          emailRedirectTo: window.location.href.split('#')[0].split('?')[0]
+        }
+      });
+
+      if (error) {
+        showToast(error.message || 'تعذر إنشاء الحساب.');
+        return;
+      }
+
+      if (data?.session?.user) {
+        currentUser = data.session.user;
+        guestEnteredSetup = true;
+        updateAuthUI(currentUser);
+        await applyCloudProgressToPlatform(currentUser);
+        showToast('تم إنشاء الحساب وتسجيل الدخول بنجاح.');
+      } else {
+        showToast('تم إنشاء الحساب؛ إذا كان تفعيل البريد مفعلاً فراجع بريدك ثم سجّل دخولك.');
+        setEmailAuthMode('login');
+      }
+    } else {
+      const { data, error } = await sbClient.auth.signInWithPassword({
+        email,
+        password
+      });
+
+      if (error) {
+        showToast('البريد الإلكتروني أو كلمة المرور غير صحيحة.');
+        return;
+      }
+
+      if (data?.user) {
+        currentUser = data.user;
+        guestEnteredSetup = true;
+        updateAuthUI(currentUser);
+        await applyCloudProgressToPlatform(currentUser);
+        showToast('تم تسجيل الدخول بنجاح.');
+      }
+    }
+  } finally {
+    if (submitBtn) submitBtn.disabled = false;
   }
 }
 
@@ -220,7 +339,7 @@ function updateAuthUI(user) {
   }
 
   if (statusEl) {
-    statusEl.textContent = user ? (user.email || 'حساب Google متصل') : 'وضع الزائر (محلي)';
+    statusEl.textContent = user ? (user.email || 'حساب متصل') : 'وضع الزائر (محلي)';
   }
   if (loginBtn) {
     loginBtn.style.display = user ? 'none' : 'block';
@@ -235,6 +354,8 @@ function updateAuthUI(user) {
 async function initAuthAndCloudSync() {
   document.getElementById('google-login-btn')?.addEventListener('click', signInWithGoogle);
   document.getElementById('logout-btn')?.addEventListener('click', signOutUser);
+  document.getElementById('emailAuthForm')?.addEventListener('submit', handleEmailPasswordSubmit);
+  setEmailAuthMode(authMode);
 
   if (!sbClient) {
     updateAuthUI(null);
@@ -347,8 +468,6 @@ function generateVerificationCode() {
 
 /* =====================================================================
    الثيم: ألوان مبنية من لون المنصة (#375b9a) + أزرار مسطحة + فيد خلفية
-- كل الألوان تُحسب من نفس درجة اللون (Hue) فتكون متناسقة
-- التطبيق عبر متغيرات CSS وورقة أنماط واحدة (بدون المرور على العناصر)
 ===================================================================== */
 function isDarkThemeActive() {
   return state.appearance.mode !== 'light';
@@ -488,7 +607,6 @@ function injectThemeStyles() {
       border: 1px solid var(--ui-border) !important;
     }
 
-    /* ===== أزرار مسطحة عصرية ===== */
     .accent-btn, .nav-btn, button.subtle-box, a.subtle-box, .elevated-box,
     .plan-tab-btn, .mistake-tab-btn, .ob-plan-btn {
       background-image: none !important;
@@ -517,7 +635,6 @@ function injectThemeStyles() {
       background-color: var(--sec-hover) !important;
     }
 
-    /* ===== القائمة الجانبية ===== */
     .nav-btn {
       background-color: transparent !important;
       color: var(--text-secondary) !important;
@@ -1421,7 +1538,7 @@ function calcOverallProgress() {
 }
 
 /* =====================================================================
-   عرض الرئيسية (أزرار الخطة والأخطاء جنب بعض + مهام اليوم + تنبيه الإعدادات)
+   عرض الرئيسية
 ===================================================================== */
 const PLAN_LABELS = {
   month: 'خطة شهر (30 يوم)',
@@ -1607,7 +1724,7 @@ function jumpToLesson(section, lessonId) {
 }
 
 /* =====================================================================
-   الخطة والوحدات (زر "بدء الاختبار" + زر تحديد كمكتمل خفيف + كويز تحت الفيديو)
+   الخطة والوحدات
 ===================================================================== */
 function switchPlanSection(section) {
   activePlanSection = section;
@@ -1847,7 +1964,7 @@ function toggleLessonComplete(lessonId) {
 }
 
 /* =====================================================================
-   قسم اختبارات محاكية (قيد الإنشاء)
+   قسم اختبارات محاكية
 ===================================================================== */
 function renderMocksSection() {
   ensureExtraViewsExist();
@@ -1891,7 +2008,7 @@ function renderMocksSection() {
 }
 
 /* =====================================================================
-   قسم روابط تهمك (مع وضع علامة التيليجرام على الروابط)
+   قسم روابط تهمك
 ===================================================================== */
 function isTelegramResourceLink(link) {
   const url = String(link?.url || '').toLowerCase();
@@ -2269,7 +2386,7 @@ function renderMistakesSection() {
 }
 
 /* =====================================================================
-   الإعدادات: أزرار الليلي والنهاري + قائمة الخطة الداكنة + نقل التقدم
+   الإعدادات
 ===================================================================== */
 function renderColorPresets() {
   const container = document.getElementById('colorPresets');
