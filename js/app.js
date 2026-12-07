@@ -10,7 +10,6 @@ const DEFAULT_ACCENT_COLOR = '#375b9a';
 let sbClient = null;
 let currentUser = null;
 let isSyncingFromCloud = false;
-let isSigningOut = false;
 let cloudSyncTimer = null;
 let guestEnteredSetup = false;
 let forceAuthGateScreen = false;
@@ -143,7 +142,7 @@ function scheduleCloudSave(progressData) {
   clearTimeout(cloudSyncTimer);
   cloudSyncTimer = setTimeout(() => {
     saveProgressToCloud(clean);
-  }, 150);
+  }, 200);
 }
 
 async function loadCloudProgress(userId) {
@@ -168,7 +167,7 @@ async function loadCloudProgress(userId) {
 }
 
 async function applyCloudProgressToPlatform(user) {
-  if (!user || isSigningOut) return;
+  if (!user) return;
 
   isSyncingFromCloud = true;
   try {
@@ -193,7 +192,6 @@ async function applyCloudProgressToPlatform(user) {
       forceAuthGateScreen = false;
       persistStateLocally(state);
       applyAppearance();
-      renderUserAvatars();
       syncScreens();
     } else {
       const hasCurrentProgress = Boolean(
@@ -219,7 +217,6 @@ async function applyCloudProgressToPlatform(user) {
         isSyncingFromCloud = false;
         await saveProgressToCloud(state);
         applyAppearance();
-        renderUserAvatars();
         syncScreens();
       } else {
         state = getDefaultState();
@@ -230,7 +227,6 @@ async function applyCloudProgressToPlatform(user) {
         guestEnteredSetup = true;
         persistStateLocally(state);
         applyAppearance();
-        renderUserAvatars();
         syncScreens();
       }
     }
@@ -242,13 +238,11 @@ async function applyCloudProgressToPlatform(user) {
 async function syncProgressNow() {
   if (!currentUser) {
     saveState();
-    renderUserAvatars();
-    showToast('تم حفظ تقدمك محلياً؛ سجّل دخولك لحفظه على حسابك.');
+    showToast('تم حفظ تقدمك محلياً؛ سجّل دخولك لحفظه على حسابك السحابي.');
     return;
   }
   await saveProgressToCloud(state);
-  renderUserAvatars();
-  showToast('تم حفظ صورة الحساب والتقدم على حسابك.');
+  showToast('تم حفظ صورة الحساب وتقدمك على حسابك.');
 }
 
 async function signInWithGoogle() {
@@ -257,7 +251,6 @@ async function signInWithGoogle() {
     return;
   }
 
-  isSigningOut = false;
   forceAuthGateScreen = false;
   const { error } = await sbClient.auth.signInWithOAuth({
     provider: 'google',
@@ -287,9 +280,7 @@ function setEmailAuthMode(mode) {
   if (submitBtn) {
     submitBtn.textContent = authMode === 'signup' ? 'إنشاء حساب جديد' : 'تسجيل الدخول';
   }
-  if (typeof applySectionFade === 'function') {
-    applySectionFade();
-  }
+  applySectionFade();
 }
 
 async function handleEmailPasswordSubmit(e) {
@@ -334,7 +325,6 @@ async function handleEmailPasswordSubmit(e) {
       }
 
       if (data?.session?.user) {
-        isSigningOut = false;
         currentUser = data.session.user;
         forceAuthGateScreen = false;
         guestEnteredSetup = true;
@@ -357,7 +347,6 @@ async function handleEmailPasswordSubmit(e) {
       }
 
       if (data?.user) {
-        isSigningOut = false;
         currentUser = data.user;
         forceAuthGateScreen = false;
         guestEnteredSetup = true;
@@ -371,38 +360,36 @@ async function handleEmailPasswordSubmit(e) {
   }
 }
 
-async function signOutUser(event) {
-  if (event) {
-    event.preventDefault();
-    event.stopPropagation();
-  }
-
-  isSigningOut = true;
-  clearTimeout(cloudSyncTimer);
-
-  const userToSave = currentUser;
-  const snapshotState = sanitizeStateObject(state);
-
-  if (userToSave && userToSave.id) {
-    try {
-      localStorage.setItem(getStorageKeyForUser(userToSave), JSON.stringify(snapshotState));
-    } catch {}
+async function signOutUser() {
+  if (currentUser) {
+    persistStateLocally(state);
+    if (sbClient) {
+      try {
+        await saveProgressToCloud(state);
+      } catch {}
+    }
   }
 
   forceAuthGateScreen = true;
   avatarMenuOpen = false;
   currentUser = null;
   guestEnteredSetup = false;
+  state = getDefaultState();
+  state.onboarded = false;
+  state.profile.name = '';
 
-  const freshDefault = getDefaultState();
-  freshDefault.onboarded = false;
-  freshDefault.profile.name = '';
-  state = freshDefault;
-  memoryFallbackState = JSON.parse(JSON.stringify(freshDefault));
+  if (sbClient) {
+    try {
+      await sbClient.auth.signOut({ scope: 'local' });
+    } catch (err) {
+      console.error('فشل تسجيل الخروج:', err);
+    }
+  }
 
+  memoryFallbackState = JSON.parse(JSON.stringify(state));
+  setLocalProgress(state);
   try {
-    localStorage.setItem(LOCAL_PROGRESS_KEY, JSON.stringify(freshDefault));
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(freshDefault));
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
   } catch {}
 
   const onboarding = document.getElementById('onboardingScreen');
@@ -416,44 +403,8 @@ async function signOutUser(event) {
   if (profileSetup) profileSetup.classList.add('hidden');
 
   updateAuthUI(null);
-  renderUserAvatars();
   resetScrollToTop();
-  showToast('تم تسجيل الخروج بنجاح.');
-
-  if (sbClient) {
-    try {
-      if (userToSave && userToSave.id) {
-        await sbClient
-          .from('user_progress')
-          .upsert(
-            {
-              user_id: userToSave.id,
-              data: snapshotState,
-              updated_at: new Date().toISOString()
-            },
-            { onConflict: 'user_id' }
-          );
-      }
-      await sbClient.auth.signOut({ scope: 'local' });
-    } catch (err) {
-      console.error('خطأ أثناء إنهاء الجلسة السحابية:', err);
-    }
-  }
-
-  isSigningOut = false;
-}
-window.signOutUser = signOutUser;
-
-function bindLogoutButtonEverywhere() {
-  const logoutBtn = document.getElementById('logout-btn');
-  if (!logoutBtn) return;
-  logoutBtn.type = 'button';
-  logoutBtn.disabled = false;
-  logoutBtn.onclick = signOutUser;
-  if (!logoutBtn.dataset.logoutBound) {
-    logoutBtn.dataset.logoutBound = '1';
-    logoutBtn.addEventListener('click', signOutUser);
-  }
+  showToast('تم تسجيل الخروج؛ عدت إلى صفحة إنشاء الحساب وتسجيل الدخول.');
 }
 
 function setOnboardingStep(stepName) {
@@ -477,7 +428,6 @@ function setOnboardingStep(stepName) {
 }
 
 function proceedToProfileSetup() {
-  isSigningOut = false;
   forceAuthGateScreen = false;
   guestEnteredSetup = true;
   setOnboardingStep('profile');
@@ -490,26 +440,24 @@ function backToAuthGate() {
 }
 
 function updateAuthUI(user) {
-  bindLogoutButtonEverywhere();
-
   const statusEl = document.getElementById('auth-status');
   const topBadgeEl = document.getElementById('topbarAccountBadge');
   const loginBtn = document.getElementById('google-login-btn');
   const logoutBtn = document.getElementById('logout-btn');
 
-  if (user && !forceAuthGateScreen && !isSigningOut) {
+  if (user && !forceAuthGateScreen) {
     guestEnteredSetup = true;
   }
 
-  const label = user && !isSigningOut ? (user.email || 'حساب متصل') : 'وضع الزائر (محلي)';
+  const label = user ? (user.email || 'حساب متصل') : 'وضع الزائر (محلي)';
   if (statusEl) {
     statusEl.textContent = label;
   }
   if (topBadgeEl) {
-    topBadgeEl.textContent = user && !isSigningOut ? (user.email || 'حساب متصل') : 'وضع الزائر';
+    topBadgeEl.textContent = user ? (user.email || 'حساب متصل') : 'وضع الزائر';
   }
   if (loginBtn) {
-    loginBtn.style.display = user && !isSigningOut ? 'none' : 'block';
+    loginBtn.style.display = user ? 'none' : 'block';
   }
   if (logoutBtn) {
     logoutBtn.style.setProperty('display', 'inline-flex', 'important');
@@ -518,14 +466,14 @@ function updateAuthUI(user) {
     logoutBtn.style.setProperty('border', '1px solid #ef4444', 'important');
   }
 
-  if (!state.onboarded || forceAuthGateScreen) {
+  if (!state.onboarded) {
     setOnboardingStep(forceAuthGateScreen ? 'auth' : (user || guestEnteredSetup ? 'profile' : 'auth'));
   }
 }
 
 async function initAuthAndCloudSync() {
-  bindLogoutButtonEverywhere();
   document.getElementById('google-login-btn')?.addEventListener('click', signInWithGoogle);
+  document.getElementById('logout-btn')?.addEventListener('click', signOutUser);
   document.getElementById('emailAuthForm')?.addEventListener('submit', handleEmailPasswordSubmit);
   setEmailAuthMode(authMode);
 
@@ -538,17 +486,15 @@ async function initAuthAndCloudSync() {
   currentUser = session?.user || null;
   updateAuthUI(currentUser);
 
-  if (currentUser && !forceAuthGateScreen && !isSigningOut) {
+  if (currentUser && !forceAuthGateScreen) {
     await applyCloudProgressToPlatform(currentUser);
   }
 
   sbClient.auth.onAuthStateChange(async (event, newSession) => {
-    if (event === 'SIGNED_OUT' || forceAuthGateScreen || isSigningOut) {
+    if (event === 'SIGNED_OUT' || forceAuthGateScreen) {
       currentUser = null;
       updateAuthUI(null);
-      if (!state.onboarded || forceAuthGateScreen) {
-        setOnboardingStep('auth');
-      }
+      setOnboardingStep('auth');
       return;
     }
 
@@ -560,113 +506,11 @@ async function initAuthAndCloudSync() {
     }
   });
 }
+// ===============================================================
 
-// ================= إدارة الصورة الشخصية =================
-function getUserInitial() {
-  const name = (state?.profile?.name || currentUser?.email || 'م').trim();
-  return name ? name.charAt(0).toUpperCase() : 'م';
-}
-
-function renderUserAvatars() {
-  const avatarValue = (state?.profile?.avatar || '').trim();
-  const initial = getUserInitial();
-
-  document.querySelectorAll('[data-user-avatar-img]').forEach((img) => {
-    const parentCircle = img.closest('.rounded-full, .rounded-2xl') || img.parentElement;
-    if (parentCircle) {
-      parentCircle.classList.remove('hidden');
-      if (!parentCircle.style.width && !parentCircle.className.includes('w-')) {
-        parentCircle.style.width = '64px';
-        parentCircle.style.height = '64px';
-      }
-    }
-
-    if (avatarValue && (avatarValue.startsWith('data:image') || avatarValue.startsWith('http'))) {
-      img.src = avatarValue;
-      img.classList.remove('hidden');
-      img.style.display = 'block';
-    } else {
-      img.removeAttribute('src');
-      img.classList.add('hidden');
-      img.style.display = 'none';
-    }
-  });
-
-  document.querySelectorAll('[data-user-avatar-fallback]').forEach((span) => {
-    const parentCircle = span.closest('.rounded-full, .rounded-2xl') || span.parentElement;
-    if (parentCircle) {
-      parentCircle.classList.remove('hidden');
-    }
-
-    if (avatarValue && !avatarValue.startsWith('data:image') && !avatarValue.startsWith('http')) {
-      span.textContent = avatarValue;
-      span.classList.remove('hidden');
-      span.style.display = 'inline-flex';
-      span.style.alignItems = 'center';
-      span.style.justifyContent = 'center';
-    } else if (!avatarValue) {
-      span.textContent = initial;
-      span.classList.remove('hidden');
-      span.style.display = 'inline-flex';
-      span.style.alignItems = 'center';
-      span.style.justifyContent = 'center';
-    } else {
-      span.classList.add('hidden');
-      span.style.display = 'none';
-    }
-  });
-
-  document.querySelectorAll('[data-topbar-user-name]').forEach((el) => {
-    el.textContent = (state?.profile?.name || '').trim() || 'الصفحة الشخصية';
-  });
-}
-
-function triggerAvatarFilePicker() {
-  const input = document.getElementById('profileAvatarUpload');
-  if (input) {
-    input.click();
-  }
-}
-
-function handleAvatarFileUpload(event) {
-  const file = event?.target?.files?.[0];
-  if (!file) return;
-
-  const reader = new FileReader();
-  reader.onload = () => {
-    state.profile.avatar = String(reader.result || '');
-    avatarMenuOpen = false;
-    saveState();
-    renderUserAvatars();
-    showToast('تم تحديث الصورة الشخصية.');
-  };
-  reader.readAsDataURL(file);
-  event.target.value = '';
-}
-
-function pickPresetAvatar(emoji) {
-  state.profile.avatar = emoji;
-  avatarMenuOpen = false;
-  saveState();
-  renderUserAvatars();
-  showToast('تم اختيار الرمز للصورة الشخصية.');
-}
-
-function resetCustomAvatar() {
-  state.profile.avatar = '';
-  avatarMenuOpen = false;
-  saveState();
-  renderUserAvatars();
-  showToast('تم حذف الصورة الشخصية.');
-}
-
-window.renderUserAvatars = renderUserAvatars;
-window.triggerAvatarFilePicker = triggerAvatarFilePicker;
-window.handleAvatarFileUpload = handleAvatarFileUpload;
-window.pickPresetAvatar = pickPresetAvatar;
-window.resetCustomAvatar = resetCustomAvatar;
-
-// ================= منطق المنصة والتخزين والاختبار وبنك الأخطاء =================
+/* =====================================================================
+   منطق المنصة والتخزين المحلي والاختبار المستقل وبنك الأخطاء
+===================================================================== */
 let memoryFallbackState = null;
 
 function getDefaultState() {
@@ -692,7 +536,7 @@ function loadState() {
     if (!raw) return getDefaultState();
     const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
     return sanitizeStateObject(parsed);
-  } catch {
+  } catch (e) {
     return getDefaultState();
   }
 }
@@ -732,7 +576,7 @@ function saveState() {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
     scheduleCloudSave(state);
     return true;
-  } catch {
+  } catch (e) {
     scheduleCloudSave(state);
     showToast('تعذر الحفظ الدائم في المتصفح؛ تأكد أنك لست في التصفح الخاص.');
     return false;
@@ -748,6 +592,9 @@ function generateVerificationCode() {
   return code;
 }
 
+/* =====================================================================
+   الثيم: ألوان مبنية من لون المنصة (#375b9a) + أزرار مسطحة + فيد خلفية
+===================================================================== */
 function isDarkThemeActive() {
   return state.appearance.mode !== 'light';
 }
@@ -805,7 +652,7 @@ function getPalette() {
   if (dark) {
     return {
       dark: true,
-      h,
+      h: h,
       accent: hslToHex(h, sat, 50),
       accentHover: hslToHex(h, sat, 56),
       text: hslToHex(h, 85, 74),
@@ -833,7 +680,7 @@ function getPalette() {
 
   return {
     dark: false,
-    h,
+    h: h,
     accent: hslToHex(h, sat, 42),
     accentHover: hslToHex(h, sat, 36),
     text: hslToHex(h, 70, 30),
@@ -859,1508 +706,2514 @@ function getPalette() {
   };
 }
 
-function applyAppearance() {
-  const p = getPalette();
-  const root = document.documentElement;
-  root.classList.toggle('dark', p.dark);
+function injectThemeStyles() {
+  if (document.getElementById('platformThemeStyles')) return;
+  const style = document.createElement('style');
+  style.id = 'platformThemeStyles';
+  style.textContent = `
+    html, body { background-color: var(--bg-solid, #080d17) !important; background-image: none !important; max-width: 100%; overflow-x: hidden; }
+    body::before {
+      content: ''; position: fixed; inset: 0; z-index: 0;
+      pointer-events: none; background: var(--page-glow);
+    }
+    #mainApp, #onboardingScreen { position: relative; z-index: 1; background: transparent !important; max-width: 100%; overflow-x: hidden; }
 
-  const themeKey = (p.dark ? 'd|' : 'l|') + p.accent;
-  if (themeKey !== lastThemeKey) {
-    lastThemeKey = themeKey;
-    let styleEl = document.getElementById('dynamicThemeStyle');
-    if (!styleEl) {
-      styleEl = document.createElement('style');
-      styleEl.id = 'dynamicThemeStyle';
-      document.head.appendChild(styleEl);
+    input, select, textarea {
+      box-sizing: border-box !important;
+      max-width: 100% !important;
+      min-width: 0 !important;
+    }
+    input[type="date"] {
+      display: block !important;
+      width: 100% !important;
+      max-width: 100% !important;
+      min-width: 0 !important;
+      -webkit-appearance: none;
+      appearance: none;
+      text-align: right;
+    }
+    @media (max-width: 640px) {
+      input[type="date"] {
+        font-size: 13px !important;
+        padding-left: 10px !important;
+        padding-right: 10px !important;
+      }
     }
 
-    const cardBorder = p.dark ? hsla(p.h, 35, 55, 0.16) : hsla(p.h, 30, 45, 0.14);
-    const cardShadow = p.dark ? '0 12px 32px -12px rgba(0,0,0,0.55)' : '0 10px 28px -14px rgba(15,23,42,0.12)';
-    const hoverShadow = p.dark ? '0 16px 36px -12px rgba(0,0,0,0.70)' : '0 14px 32px -12px rgba(15,23,42,0.16)';
+    #sidebar, aside {
+      background: var(--sidebar-bg) !important;
+      border-color: var(--ui-border) !important;
+    }
 
-    styleEl.textContent =
-      'html, body { background: ' + p.bgSolid + ' !important; background-image: ' + p.pageGlow + ' !important; background-attachment: fixed !important; color: ' + p.textSecondary + ' !important; }' +
-      'h1, h2, h3, h4, .font-bold { color: ' + (p.dark ? '#f8fafc' : '#0f172a') + '; }' +
-      '.surface-card { background: ' + p.cardBg + ' !important; border: 1px solid ' + cardBorder + ' !important; box-shadow: ' + cardShadow + ' !important; }' +
-      '.elevated-box { background: ' + p.secBg + ' !important; color: ' + p.secText + ' !important; border: 1px solid ' + p.border + ' !important; }' +
-      '.elevated-box:hover { background: ' + p.secHover + ' !important; }' +
-      '.subtle-box { background: ' + p.subtleBg + ' !important; border: 1px solid ' + p.border + ' !important; }' +
-      '.accent-btn { background: ' + p.priBg + ' !important; color: ' + p.onAccent + ' !important; border: 1px solid transparent !important; }' +
-      '.accent-btn:hover { background: ' + p.priHover + ' !important; box-shadow: ' + hoverShadow + ' !important; }' +
-      '.accent-badge, .accent-soft { background: ' + p.soft + ' !important; color: ' + p.text + ' !important; border: 1px solid ' + p.softBorder + ' !important; }' +
-      '.accent-bar { background: linear-gradient(90deg, ' + p.priBg + ', ' + p.accent + ') !important; }' +
-      'aside, #sidebar { background: ' + p.sidebarBg + ' !important; border-color: ' + p.border + ' !important; }' +
-      '.nav-btn.active-nav { background: ' + p.soft + ' !important; color: ' + p.text + ' !important; border: 1px solid ' + p.softBorder + ' !important; font-weight: 700 !important; }' +
-      '.nav-btn:not(.active-nav) { color: ' + p.textSecondary + ' !important; border: 1px solid transparent !important; }' +
-      '.nav-btn:not(.active-nav):hover { background: ' + p.secBg + ' !important; color: ' + p.secText + ' !important; }' +
-      'input:not([type="color"]), select, textarea { color: ' + (p.dark ? '#f1f5f9' : '#0f172a') + ' !important; }' +
-      'input::placeholder, textarea::placeholder { color: ' + p.textMuted + ' !important; opacity: 0.85; }' +
-      '::-webkit-scrollbar { width: 8px; height: 8px; }' +
-      '::-webkit-scrollbar-track { background: transparent; }' +
-      '::-webkit-scrollbar-thumb { background: ' + hsla(p.h, 30, 50, 0.25) + '; border-radius: 999px; }' +
-      '::-webkit-scrollbar-thumb:hover { background: ' + hsla(p.h, 40, 55, 0.42) + '; }';
-  }
+    .surface-card:not([data-completed-lesson="1"]) {
+      background: var(--card-bg) !important;
+      border: 1px solid var(--ui-border) !important;
+      box-shadow: none !important;
+    }
+    .subtle-box:not(button):not(a):not([data-completed-lesson="1"]) {
+      background: var(--subtle-bg) !important;
+      border: 1px solid var(--ui-border) !important;
+    }
 
-  root.style.setProperty('--bg-app', p.bgSolid);
-  root.style.setProperty('--bg-surface', p.cardBg);
-  root.style.setProperty('--bg-subtle', p.subtleBg);
-  root.style.setProperty('--bg-elevated', p.secBg);
-  root.style.setProperty('--text-primary', p.dark ? '#f8fafc' : '#0f172a');
-  root.style.setProperty('--text-secondary', p.textSecondary);
-  root.style.setProperty('--text-muted', p.textMuted);
-  root.style.setProperty('--border-color', p.border);
-  root.style.setProperty('--accent', p.accent);
-  root.style.setProperty('--accent-hover', p.accentHover);
-  root.style.setProperty('--accent-text', p.text);
-  root.style.setProperty('--accent-soft', p.soft);
-  root.style.setProperty('--accent-border', p.softBorder);
+    .accent-btn, .nav-btn, button.subtle-box, a.subtle-box, .elevated-box,
+    .plan-tab-btn, .mistake-tab-btn, .ob-plan-btn {
+      background-image: none !important;
+      box-shadow: none !important;
+      text-shadow: none !important;
+      border-radius: 12px;
+      font-weight: 600;
+      transition: background-color .15s ease, border-color .15s ease, color .15s ease;
+    }
 
-  const hexLabel = document.getElementById('currentHexLabel');
-  if (hexLabel) hexLabel.textContent = p.accent;
-  const picker = document.getElementById('customColorPicker');
-  if (picker && document.activeElement !== picker) picker.value = p.accent;
+    .accent-btn {
+      background-color: var(--pri-bg) !important;
+      color: #fff !important;
+      border: 1px solid transparent !important;
+    }
+    .accent-btn:hover:not(:disabled) { background-color: var(--pri-hover) !important; }
 
-  const darkBtn = document.getElementById('modeDarkBtn');
-  const lightBtn = document.getElementById('modeLightBtn');
-  if (darkBtn && lightBtn) {
-    darkBtn.className = p.dark
-      ? 'py-3 px-4 rounded-xl text-sm font-semibold accent-btn cursor-pointer transition'
-      : 'py-3 px-4 rounded-xl text-sm font-medium subtle-box cursor-pointer transition';
-    lightBtn.className = !p.dark
-      ? 'py-3 px-4 rounded-xl text-sm font-semibold accent-btn cursor-pointer transition'
-      : 'py-3 px-4 rounded-xl text-sm font-medium subtle-box cursor-pointer transition';
-  }
+    button.subtle-box, a.subtle-box, .elevated-box,
+    .plan-tab-btn:not(.accent-btn), .mistake-tab-btn:not(.accent-btn), .ob-plan-btn:not(.accent-btn) {
+      background-color: var(--sec-bg) !important;
+      color: var(--sec-text) !important;
+      border: 1px solid var(--ui-border) !important;
+    }
+    button.subtle-box:hover:not(:disabled), a.subtle-box:hover, .elevated-box:hover:not(:disabled),
+    .plan-tab-btn:not(.accent-btn):hover, .mistake-tab-btn:not(.accent-btn):hover {
+      background-color: var(--sec-hover) !important;
+    }
 
-  renderColorPresets();
-  renderUserAvatars();
-}
+    .nav-btn {
+      background-color: transparent !important;
+      color: var(--text-secondary) !important;
+      border: 1px solid transparent !important;
+    }
+    .nav-btn:hover { background-color: var(--sec-bg) !important; }
+    .nav-btn.nav-item-active {
+      background-color: var(--soft) !important;
+      color: var(--accent-text) !important;
+      border-color: var(--soft-border) !important;
+    }
 
-function setThemeMode(mode) {
-  state.appearance.mode = mode === 'light' ? 'light' : 'dark';
-  saveState();
-  applyAppearance();
-}
+    #logout-btn {
+      background-color: #dc2626 !important;
+      color: #ffffff !important;
+      border: 1px solid #ef4444 !important;
+    }
+    #logout-btn:hover {
+      background-color: #b91c1c !important;
+    }
 
-function setAccentColor(hex) {
-  if (!/^#[0-9A-Fa-f]{6}$/.test(hex)) return;
-  state.appearance.accent = hex.toLowerCase();
-  saveState();
-  if (appearanceRafId) cancelAnimationFrame(appearanceRafId);
-  appearanceRafId = requestAnimationFrame(function () {
-    applyAppearance();
-    appearanceRafId = null;
-  });
-}
-
-function renderColorPresets() {
-  const container = document.getElementById('colorPresets');
-  if (!container) return;
-  const presets = [
-    { name: 'أزرق المنصة', hex: '#375b9a' },
-    { name: 'تيل هادئ', hex: '#0f766e' },
-    { name: 'أزرق ملكي', hex: '#2563eb' },
-    { name: 'بنفسجي ناعم', hex: '#7c3aed' },
-    { name: 'زمردي', hex: '#059669' },
-    { name: 'عنابي هادئ', hex: '#be123c' }
-  ];
-  const current = (state.appearance.accent || DEFAULT_ACCENT_COLOR).toLowerCase();
-  container.innerHTML = presets.map(c => {
-    const active = c.hex.toLowerCase() === current;
-    return `
-      <button
-        type="button"
-        onclick="setAccentColor('${c.hex}')"
-        title="${c.name}"
-        class="flex items-center gap-2 px-3 py-1.5 rounded-xl text-xs font-medium subtle-box cursor-pointer transition ${active ? 'ring-2' : 'opacity-85 hover:opacity-100'}"
-        style="${active ? '--tw-ring-color: var(--accent);' : ''}"
-      >
-        <span class="w-3.5 h-3.5 rounded-full shrink-0" style="background:${c.hex};"></span>
-        <span>${c.name}</span>
-      </button>
-    `;
-  }).join('');
-}
-
-let toastTimeout;
-function showToast(msg) {
-  const toast = document.getElementById('toast');
-  const label = document.getElementById('toastMessage');
-  if (!toast || !label) return;
-  label.textContent = msg;
-  toast.classList.remove('hidden');
-  clearTimeout(toastTimeout);
-  toastTimeout = setTimeout(() => {
-    toast.classList.add('hidden');
-  }, 3200);
-}
-
-function escapeHtml(str) {
-  return String(str ?? '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
-}
-
-function getAllLessons() {
-  return [
-    ...(STUDY_DATA.grammar || []),
-    ...(STUDY_DATA.reading || []),
-    ...(STUDY_DATA.listening || [])
-  ];
-}
-
-function findLessonById(id) {
-  return getAllLessons().find(l => l.id === id) || null;
-}
-
-function getSectionNameAr(section) {
-  if (section === 'grammar') return 'القرامر';
-  if (section === 'reading') return 'الريدنق';
-  if (section === 'listening') return 'الاستماع';
-  return 'القسم';
-}
-
-function getPlanNameAr(plan) {
-  if (plan === 'week') return 'خطة أسبوع';
-  if (plan === '15days') return 'خطة 15 يوم';
-  return 'خطة شهر';
-}
-
-function getViewsParentContainer() {
-  const dash = document.getElementById('view-dashboard');
-  return dash ? dash.parentElement : document.querySelector('main');
+    .accent-btn:active:not(:disabled) { transform: scale(.98); }
+    button:focus-visible, a:focus-visible { outline: 2px solid var(--accent-text); outline-offset: 2px; }
+  `;
+  document.head.appendChild(style);
 }
 
 function applySectionFade() {
-  const parent = getViewsParentContainer();
-  if (!parent) return;
-  Array.from(parent.children).forEach(el => {
-    if (el.tagName === 'SECTION') {
-      el.classList.remove('section-fade');
-      void el.offsetWidth;
-      el.classList.add('section-fade');
+  injectThemeStyles();
+
+  const key = state.appearance.mode + '|' + state.appearance.accent;
+  if (key === lastThemeKey) return;
+  lastThemeKey = key;
+
+  const p = getPalette();
+  const root = document.documentElement.style;
+  root.setProperty('--bg-solid', p.bgSolid);
+  root.setProperty('--page-glow', p.pageGlow);
+  root.setProperty('--sidebar-bg', p.sidebarBg);
+  root.setProperty('--card-bg', p.cardBg);
+  root.setProperty('--subtle-bg', p.subtleBg);
+  root.setProperty('--ui-border', p.border);
+  root.setProperty('--pri-bg', p.priBg);
+  root.setProperty('--pri-hover', p.priHover);
+  root.setProperty('--sec-bg', p.secBg);
+  root.setProperty('--sec-hover', p.secHover);
+  root.setProperty('--sec-text', p.secText);
+  root.setProperty('--soft', p.soft);
+  root.setProperty('--soft-border', p.softBorder);
+
+  root.setProperty('--fade-card-bg', p.cardBg);
+  root.setProperty('--fade-subtle-bg', p.subtleBg);
+  root.setProperty('--fade-border', p.border);
+}
+
+function stabilizeSidebarSurface() {}
+
+function applyAppearance() {
+  const mode = state.appearance.mode === 'light' ? 'light' : 'dark';
+  const root = document.documentElement.style;
+  document.documentElement.classList.toggle('dark', mode === 'dark');
+
+  const p = getPalette();
+
+  root.setProperty('--accent', p.accent);
+  root.setProperty('--accent-hover', p.accentHover);
+  root.setProperty('--accent-text', p.text);
+  root.setProperty('--accent-soft', hsla(p.h, 60, p.dark ? 50 : 45, p.dark ? 0.18 : 0.10));
+  root.setProperty('--accent-border', hsla(p.h, 70, p.dark ? 62 : 45, p.dark ? 0.45 : 0.30));
+  root.setProperty('--on-accent', p.onAccent);
+  root.setProperty('--text-secondary', p.textSecondary);
+  root.setProperty('--text-muted', p.textMuted);
+  root.setProperty('--border-color', p.border);
+
+  applySectionFade();
+  renderSettingsUI();
+}
+
+function scheduleAppearanceUpdate() {
+  if (appearanceRafId) {
+    cancelAnimationFrame(appearanceRafId);
+  }
+  appearanceRafId = requestAnimationFrame(() => {
+    appearanceRafId = null;
+    applyAppearance();
+  });
+}
+
+function setThemeMode(mode) {
+  state.appearance.mode = mode;
+  saveState();
+  scheduleAppearanceUpdate();
+}
+
+function setAccentColor(hex) {
+  if (!hex || state.appearance.accent === hex) return;
+  state.appearance.accent = hex;
+  saveState();
+  scheduleAppearanceUpdate();
+}
+
+/* =====================================================================
+   التنقل والقوائم (اختبارات محاكية + روابط تهمك فوق الإعدادات) + BETA
+===================================================================== */
+function showToast(msg) {
+  const toast = document.getElementById('toast');
+  const toastMsg = document.getElementById('toastMessage');
+  if (!toast || !toastMsg) return;
+  toastMsg.textContent = msg;
+  toast.classList.remove('hidden');
+  clearTimeout(window.__toastTimeout);
+  window.__toastTimeout = setTimeout(() => toast.classList.add('hidden'), 2800);
+}
+
+function findTopBrandTargets() {
+  const targets = new Set();
+  const allEls = Array.from(document.querySelectorAll('header *, nav *, aside *, #mainApp *'));
+
+  allEls.forEach(el => {
+    if (el.closest('#hatemBottomFooter')) return;
+    const directText = Array.from(el.childNodes)
+      .filter(n => n.nodeType === Node.TEXT_NODE)
+      .map(n => n.textContent || '')
+      .join(' ')
+      .trim();
+
+    if (
+      el.matches('[data-brand-home], #brandTitle, #appTitle, #topBrandTitle') ||
+      directText.includes('منصة ستيب')
+    ) {
+      const clickable = el.closest('a, button') || el;
+      targets.add(clickable);
+    }
+  });
+
+  return Array.from(targets);
+}
+
+function getTelegramIconSvg(sizeClass = 'w-4 h-4') {
+  return `
+    <svg class="${sizeClass} shrink-0 text-sky-400" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+      <path d="M21.944 4.668a1.5 1.5 0 0 0-1.63-.242L3.168 11.04a1.5 1.5 0 0 0 .113 2.83l4.39 1.463 1.664 5.202a1.5 1.5 0 0 0 2.548.59l2.448-2.515 4.46 3.274a1.5 1.5 0 0 0 2.365-.91l2.24-13.44a1.5 1.5 0 0 0-.4-1.556zM9.67 14.51l8.53-6.48-6.46 7.89-.25 3.1-1.82-4.51z"/>
+    </svg>
+  `;
+}
+
+function getWhatsAppOrPhoneIconSvg(sizeClass = 'w-4 h-4') {
+  return `
+    <svg class="${sizeClass} shrink-0" style="color: var(--accent-text);" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">
+      <path stroke-linecap="round" stroke-linejoin="round" d="M3 5a2 2 0 012-2h3.28a1 1 0 01.948.684l1.498 4.493a1 1 0 01-.502 1.21l-2.257 1.13a11.042 11.042 0 005.516 5.516l1.13-2.257a1 1 0 011.21-.502l4.493 1.498a1 1 0 01.684.949V19a2 2 0 01-2 2h-1C9.716 21 3 14.284 3 6V5z" />
+    </svg>
+  `;
+}
+
+function getTelegramMarkHtml() {
+  return `
+    <span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-sky-500/15 text-sky-300 border border-sky-400/35 shrink-0" title="تيليجرام">
+      ${getTelegramIconSvg('w-3.5 h-3.5')}
+      <span>تيليجرام</span>
+    </span>
+  `;
+}
+
+function applyBetaBadgeNextToPlatformName() {
+  findTopBrandTargets().forEach(target => {
+    const labelEl = target.matches('[data-brand-home], #brandTitle, #appTitle, #topBrandTitle')
+      ? target
+      : (target.querySelector('[data-brand-home], #brandTitle, #appTitle, #topBrandTitle') || target);
+
+    if (!labelEl || labelEl.querySelector('[data-platform-beta="1"]')) return;
+    const text = (labelEl.textContent || '').trim();
+    if (!text.includes('منصة ستيب')) return;
+
+    const betaSpan = document.createElement('span');
+    betaSpan.dataset.platformBeta = '1';
+    betaSpan.className = 'font-en text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full accent-badge align-middle mr-1.5';
+    betaSpan.textContent = 'BETA';
+
+    const textNode = Array.from(labelEl.childNodes).find(
+      n => n.nodeType === Node.TEXT_NODE && (n.textContent || '').includes('منصة ستيب')
+    );
+
+    if (textNode) {
+      textNode.textContent = (textNode.textContent || '').replace(/\s*BETA\s*/gi, ' ').trim() + ' ';
+      labelEl.insertBefore(betaSpan, textNode.nextSibling);
+    } else if (!text.endsWith('BETA')) {
+      labelEl.appendChild(betaSpan);
     }
   });
 }
+
+function bindTopTitleToDashboard() {
+  applyBetaBadgeNextToPlatformName();
+  findTopBrandTargets().forEach(target => {
+    if (target.dataset.homeBound === '1') return;
+    target.dataset.homeBound = '1';
+    target.classList.add('cursor-pointer');
+    target.setAttribute('title', 'العودة إلى الصفحة الرئيسية');
+    target.addEventListener('click', (e) => {
+      e.preventDefault();
+      navigateTo('dashboard');
+    }, true);
+  });
+}
+
+document.addEventListener('click', (e) => {
+  const brandMatch = findTopBrandTargets().find(target => target === e.target || target.contains(e.target));
+  if (brandMatch) {
+    e.preventDefault();
+    navigateTo('dashboard');
+  }
+
+  if (avatarMenuOpen && !e.target.closest('#profileAvatarInteractiveSlot')) {
+    avatarMenuOpen = false;
+    renderProfileAvatarMenuOnly();
+  }
+}, true);
 
 function syncScreens() {
   const onboarding = document.getElementById('onboardingScreen');
   const mainApp = document.getElementById('mainApp');
-  bindLogoutButtonEverywhere();
-  renderUserAvatars();
+  if (!onboarding || !mainApp) return;
 
-  if (forceAuthGateScreen) {
+  if (!state.onboarded || forceAuthGateScreen) {
     onboarding.classList.remove('hidden');
     mainApp.classList.add('hidden');
-    setOnboardingStep('auth');
-    updateAuthUI(currentUser);
-    resetScrollToTop();
-    return;
-  }
-
-  if (!state.onboarded) {
-    onboarding.classList.remove('hidden');
-    mainApp.classList.add('hidden');
-    setOnboardingStep(currentUser || guestEnteredSetup ? 'profile' : 'auth');
-    const def = getDefaultState();
-    document.getElementById('userNameInput').value = state.profile.name || '';
-    document.getElementById('examDateInput').value = state.profile.examDate || def.profile.examDate;
-    selectOnboardingPlan(state.profile.plan || 'month');
-    updateAuthUI(currentUser);
-    resetScrollToTop();
+    const nameEl = document.getElementById('userNameInput');
+    const dateEl = document.getElementById('examDateInput');
+    if (nameEl) nameEl.value = state.profile.name || '';
+    if (dateEl) dateEl.value = state.profile.examDate || '';
+    setOnboardingStep(forceAuthGateScreen ? 'auth' : (currentUser || guestEnteredSetup ? 'profile' : 'auth'));
+    applySectionFade();
   } else {
     onboarding.classList.add('hidden');
     mainApp.classList.remove('hidden');
-    updateAuthUI(currentUser);
-    renderAllViews();
-    applySectionFade();
-    resetScrollToTop();
+    bindTopTitleToDashboard();
+    mountCleanFooterInsideContentArea();
+    renderAll();
+  }
+  syncAllUserAvatarsEverywhere();
+  updateAuthUI(currentUser);
+  resetScrollToTop();
+}
+
+const LINK_SECTION_ICON_SVG = `
+  <svg data-links-icon="1" class="w-4 h-4 shrink-0" style="color: var(--text-secondary);" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">
+    <path stroke-linecap="round" stroke-linejoin="round" d="M13.828 10.172a4 4 0 00-5.656 0l-4 4a4 4 0 105.656 5.656l1.102-1.101m-.758-4.899a4 4 0 005.656 0l4-4a4 4 0 00-5.656-5.656l-1.1 1.1" />
+  </svg>
+`;
+
+const MOCK_SECTION_ICON_SVG = `
+  <svg data-mocks-icon="1" class="w-4 h-4 shrink-0" style="color: var(--text-secondary);" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">
+    <path stroke-linecap="round" stroke-linejoin="round" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+  </svg>
+`;
+
+function getViewsParentContainer() {
+  const dash = document.getElementById('view-dashboard');
+  return dash ? dash.parentElement : null;
+}
+
+function ensureExtraViewsExist() {
+  const parent = getViewsParentContainer();
+  if (!parent) return;
+
+  if (!document.getElementById('view-mocks')) {
+    const mocksSection = document.createElement('section');
+    mocksSection.id = 'view-mocks';
+    mocksSection.className = 'hidden space-y-6';
+    mocksSection.innerHTML = `
+      <div class="surface-card rounded-2xl p-6 space-y-4">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div class="flex items-start gap-3.5">
+            <div class="subtle-box p-2.5 rounded-xl shrink-0">
+              ${MOCK_SECTION_ICON_SVG}
+            </div>
+            <div class="space-y-1">
+              <h2 class="text-xl font-bold">اختبارات محاكية</h2>
+              <p class="text-xs sm:text-sm" style="color: var(--text-muted);">معاينة أولية لفكرة الاختبارات المحاكية.</p>
+            </div>
+          </div>
+          <span class="text-xs font-bold px-3 py-1 rounded-full border border-amber-400/35 bg-amber-500/15 text-amber-300">
+            قيد الإنشاء
+          </span>
+        </div>
+
+        <div class="subtle-box rounded-xl p-4 space-y-2">
+          <div class="text-sm font-bold">هذا القسم قيد الإنشاء حالياً</div>
+          <p class="text-xs sm:text-sm leading-relaxed" style="color: var(--text-secondary);">
+            تمت إضافة تبويب <strong>اختبارات محاكية</strong> لتوضيح التصور المخطط له قبل تفعيل النماذج التفاعلية الكاملة (مؤقت اختبار كامل، توزيع الأسئلة حسب الأقسام، وتقرير الأداء النهائي).
+          </p>
+        </div>
+      </div>
+
+      <div id="mockExamsGrid" class="grid grid-cols-1 md:grid-cols-2 gap-4"></div>
+    `;
+    parent.appendChild(mocksSection);
+  }
+
+  if (!document.getElementById('view-links')) {
+    const linksSection = document.createElement('section');
+    linksSection.id = 'view-links';
+    linksSection.className = 'hidden space-y-6';
+    linksSection.innerHTML = `
+      <div class="surface-card rounded-2xl p-6 flex items-start gap-3.5">
+        <div class="subtle-box p-2.5 rounded-xl shrink-0">
+          ${LINK_SECTION_ICON_SVG}
+        </div>
+        <div class="space-y-1">
+          <h2 class="text-xl font-bold">روابط تهمك</h2>
+          <p class="text-xs sm:text-sm" style="color: var(--text-muted);">مجموعات وقنوات وقنوات تواصل مفيدة لاختبار ستيب.</p>
+        </div>
+      </div>
+      <div id="importantLinksGrid" class="grid grid-cols-1 md:grid-cols-2 gap-4"></div>
+    `;
+    parent.appendChild(linksSection);
   }
 }
 
-function selectOnboardingPlan(plan) {
-  const validPlan = ['month', '15days', 'week'].includes(plan) ? plan : 'month';
-  state.profile.plan = validPlan;
-  const hiddenInput = document.getElementById('onboardingPlanInput');
-  if (hiddenInput) hiddenInput.value = validPlan;
-
-  document.querySelectorAll('.ob-plan-btn').forEach(btn => {
-    const isSelected = btn.getAttribute('data-plan') === validPlan;
-    btn.className = isSelected
-      ? 'ob-plan-btn accent-btn rounded-xl py-2.5 px-2 text-xs font-semibold cursor-pointer transition text-center'
-      : 'ob-plan-btn subtle-box rounded-xl py-2.5 px-2 text-xs font-semibold cursor-pointer transition text-center';
-  });
+function positionLinksAboveSettings(navContainer) {
+  if (!navContainer) return;
+  const linksBtn = navContainer.querySelector('.nav-btn[data-nav="links"]');
+  const settingsBtn = navContainer.querySelector('.nav-btn[data-nav="settings"]');
+  if (linksBtn && settingsBtn && linksBtn !== settingsBtn) {
+    navContainer.insertBefore(linksBtn, settingsBtn);
+  }
 }
 
-function changeStudyPlan(plan) {
-  const validPlan = ['month', '15days', 'week'].includes(plan) ? plan : 'month';
-  state.profile.plan = validPlan;
-  saveState();
-  renderDashboard();
-  renderSettingsProfileForm();
-  renderProfileView();
-  showToast(`تم التبديل إلى ${getPlanNameAr(validPlan)}`);
+function ensureExtraNavButtonsExist() {
+  const sampleBtn = document.querySelector('.nav-btn');
+  const navContainer = sampleBtn?.parentElement;
+  const baseBtnClass = sampleBtn
+    ? `${sampleBtn.className.replace('nav-item-active', '').trim()} flex items-center gap-3 py-3 px-4`
+    : 'nav-btn w-full text-right py-3 px-4 rounded-xl text-sm font-semibold flex items-center gap-3 cursor-pointer';
+
+  let mocksBtn = document.querySelector('.nav-btn[data-nav="mocks"]');
+  if (!mocksBtn) {
+    mocksBtn = Array.from(document.querySelectorAll('.nav-btn')).find(btn =>
+      (btn.textContent || '').includes('اختبارات محاكية')
+    );
+    if (mocksBtn && !mocksBtn.dataset.nav) {
+      mocksBtn.dataset.nav = 'mocks';
+    }
+  }
+
+  if (!mocksBtn && navContainer) {
+    mocksBtn = document.createElement('button');
+    mocksBtn.type = 'button';
+    mocksBtn.dataset.nav = 'mocks';
+    mocksBtn.className = baseBtnClass;
+    mocksBtn.innerHTML = `
+      ${MOCK_SECTION_ICON_SVG}
+      <span>اختبارات محاكية</span>
+    `;
+    const mistakesBtn = navContainer.querySelector('.nav-btn[data-nav="mistakes"]');
+    if (mistakesBtn && mistakesBtn.nextSibling) {
+      navContainer.insertBefore(mocksBtn, mistakesBtn.nextSibling);
+    } else {
+      navContainer.appendChild(mocksBtn);
+    }
+  } else if (mocksBtn && !mocksBtn.querySelector('svg')) {
+    mocksBtn.insertAdjacentHTML('afterbegin', MOCK_SECTION_ICON_SVG);
+  }
+
+  let existingLinksBtn = document.querySelector('.nav-btn[data-nav="links"]');
+  if (!existingLinksBtn) {
+    existingLinksBtn = Array.from(document.querySelectorAll('.nav-btn')).find(btn =>
+      (btn.textContent || '').includes('روابط تهمك')
+    );
+    if (existingLinksBtn && !existingLinksBtn.dataset.nav) {
+      existingLinksBtn.dataset.nav = 'links';
+    }
+  }
+
+  if (existingLinksBtn) {
+    const existingSvg = existingLinksBtn.querySelector('svg');
+    if (existingSvg) {
+      if (!existingSvg.dataset.linksIcon) {
+        existingSvg.outerHTML = LINK_SECTION_ICON_SVG;
+      } else {
+        existingSvg.style.color = 'var(--text-secondary)';
+      }
+    } else {
+      existingLinksBtn.insertAdjacentHTML('afterbegin', LINK_SECTION_ICON_SVG);
+    }
+  } else if (navContainer) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.dataset.nav = 'links';
+    btn.className = baseBtnClass;
+    btn.innerHTML = `
+      ${LINK_SECTION_ICON_SVG}
+      <span>روابط تهمك</span>
+    `;
+    navContainer.appendChild(btn);
+  }
+
+  positionLinksAboveSettings(navContainer);
 }
 
-function navigateTo(navName) {
-  activeNav = navName;
-  ['dashboard', 'plan', 'mistakes', 'profile', 'settings'].forEach(name => {
-    const el = document.getElementById(`view-${name}`);
-    if (el) el.classList.toggle('hidden', name !== navName);
+function navigateTo(view) {
+  avatarMenuOpen = false;
+  ensureExtraViewsExist();
+  ensureExtraNavButtonsExist();
+  bindTopTitleToDashboard();
+  activeNav = view;
+  ['dashboard', 'plan', 'mistakes', 'mocks', 'links', 'profile', 'settings'].forEach(v => {
+    const el = document.getElementById(`view-${v}`);
+    if (el) {
+      el.classList.toggle('hidden', v !== view);
+      if (v === view) {
+        el.scrollTop = 0;
+        el.classList.remove('view-enter');
+        void el.offsetWidth;
+        el.classList.add('view-enter');
+      }
+    }
   });
-
   document.querySelectorAll('.nav-btn').forEach(btn => {
-    btn.classList.toggle('active-nav', btn.getAttribute('data-nav') === navName);
+    btn.classList.toggle('nav-item-active', btn.dataset.nav === view);
   });
-
   closeSidebar();
-  renderAllViews();
-  applySectionFade();
+  mountCleanFooterInsideContentArea();
+  renderAll();
   resetScrollToTop();
 }
 
 function openSidebar() {
-  document.getElementById('sidebar').classList.remove('translate-x-full');
-  document.getElementById('sidebarBackdrop').classList.remove('hidden');
+  const sb = document.getElementById('sidebar');
+  const bd = document.getElementById('sidebarBackdrop');
+  if (sb) sb.classList.remove('translate-x-full');
+  if (bd) bd.classList.remove('hidden');
+  stabilizeSidebarSurface();
+  applySectionFade();
 }
 
 function closeSidebar() {
-  document.getElementById('sidebar').classList.add('translate-x-full');
-  document.getElementById('sidebarBackdrop').classList.add('hidden');
+  const sb = document.getElementById('sidebar');
+  const bd = document.getElementById('sidebarBackdrop');
+  if (sb) sb.classList.add('translate-x-full');
+  if (bd) bd.classList.add('hidden');
 }
 
-function getDaysRemaining(examDateStr) {
-  if (!examDateStr) return 0;
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
-  const parts = examDateStr.split('-');
-  const target = new Date(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2]));
-  target.setHours(0, 0, 0, 0);
-  return Math.ceil((target - today) / (1000 * 60 * 60 * 24));
+/* =====================================================================
+   تذييل واحد نظيف بأيقونة التيليجرام والعبارة الجديدة أسفله
+===================================================================== */
+function hideLegacyCreditCardsSafely() {
+  const mainApp = document.getElementById('mainApp');
+  if (!mainApp) return;
+
+  mainApp.querySelectorAll('.surface-card, .subtle-box, footer').forEach(el => {
+    if (el.id === 'hatemBottomFooter' || el.closest('#hatemBottomFooter')) return;
+    if (el.id === 'importantLinksGrid' || el.closest('#importantLinksGrid')) return;
+    if (el.matches('section[id^="view-"]') || el.querySelector('section[id^="view-"]')) return;
+
+    const txt = (el.textContent || '').trim();
+    if (
+      txt.includes('إعداد وتطوير: حاتم') ||
+      txt.includes('إعداد وتطوير حاتم') ||
+      txt.includes('تم برمجة وتطوير هذه المنصة بمساعدة الذكاء الاصطناعي') ||
+      txt.includes('في حال وجود اي خطا برمجي')
+    ) {
+      el.classList.add('hidden');
+    }
+  });
 }
 
-function getTotalMistakesCount() {
-  return (
-    (state.mistakes.grammar?.length || 0) +
-    (state.mistakes.reading?.length || 0) +
-    (state.mistakes.listening?.length || 0)
-  );
+function mountCleanFooterInsideContentArea() {
+  hideLegacyCreditCardsSafely();
+
+  const viewsParent = getViewsParentContainer();
+  if (!viewsParent) return;
+
+  const tgIcon = getTelegramIconSvg('w-4 h-4');
+  const phoneIcon = getWhatsAppOrPhoneIconSvg('w-4 h-4');
+
+  let footer = document.getElementById('hatemBottomFooter');
+  if (!footer) {
+    footer = document.createElement('footer');
+    footer.id = 'hatemBottomFooter';
+    footer.className = 'mt-8 pt-2';
+    viewsParent.appendChild(footer);
+  } else if (footer.parentElement !== viewsParent || viewsParent.lastElementChild !== footer) {
+    viewsParent.appendChild(footer);
+  }
+
+  footer.innerHTML = `
+    <div class="surface-card rounded-2xl p-5 sm:p-6 space-y-4 text-center">
+      <div class="font-bold text-sm sm:text-base">إعداد وتطوير: حاتم</div>
+
+      <div class="flex flex-wrap items-center justify-center gap-3">
+        <a
+          href="https://t.me/STEP_5117"
+          target="_blank"
+          rel="noopener noreferrer"
+          class="subtle-box px-4 py-2.5 rounded-xl text-xs sm:text-sm font-medium inline-flex items-center gap-2 hover:opacity-90 transition"
+        >
+          ${tgIcon}
+          <span>قروب مناقشة ومساعدة STEP (@STEP_5117)</span>
+        </a>
+
+        <a
+          href="https://t.me/iihatem49"
+          target="_blank"
+          rel="noopener noreferrer"
+          class="subtle-box px-4 py-2.5 rounded-xl text-xs sm:text-sm font-medium inline-flex items-center gap-2 hover:opacity-90 transition"
+        >
+          ${tgIcon}
+          <span>تيليجرام: @iihatem49</span>
+        </a>
+
+        <a
+          href="https://wa.me/966548259577"
+          target="_blank"
+          rel="noopener noreferrer"
+          class="subtle-box px-4 py-2.5 rounded-xl text-xs sm:text-sm font-medium inline-flex items-center gap-2 hover:opacity-90 transition"
+        >
+          ${phoneIcon}
+          <span>واتساب: 0548259577</span>
+        </a>
+      </div>
+
+      <div class="subtle-box rounded-xl px-4 py-3 text-xs leading-relaxed" style="color: var(--text-secondary);">
+        في حال وجود اي خطا برمجي او مشكلة الرجاء التواصل مع
+        <a href="https://t.me/iihatem49" target="_blank" rel="noopener noreferrer" dir="ltr" class="font-en font-semibold underline inline-flex items-center gap-1 mx-1 align-middle" style="color: var(--accent-text);">
+          ${getTelegramIconSvg('w-3.5 h-3.5')}
+          <span>[telegram : @iihatem49]</span>
+        </a>
+      </div>
+    </div>
+  `;
+
+  applySectionFade();
 }
 
-function calculateOverallProgress() {
-  const allLessons = getAllLessons();
-  const totalLessons = allLessons.length || 1;
-  const completedLessonsCount = allLessons.filter(l => state.completedLessons.includes(l.id)).length;
-  const completedQuizzesCount = allLessons.filter(l => state.completedQuizzes.includes(l.id)).length;
+/* =====================================================================
+   لون أخضر أخف وعصري لإنجاز الدرس + زر تحديد كمكتمل خفيف غير غامق
+===================================================================== */
+function getCompletedLessonVisuals(isCompleted) {
+  if (!isCompleted) {
+    return {
+      cardStyle: '',
+      badgeHtml: '',
+      titleClass: '',
+      completeBtnStyle: ''
+    };
+  }
 
-  const lessonScore = (completedLessonsCount / totalLessons) * 60;
-  const quizScore = (completedQuizzesCount / totalLessons) * 40;
-  const percent = Math.min(100, Math.round(lessonScore + quizScore));
-
+  const dark = isDarkThemeActive();
   return {
-    percent,
-    completedLessonsCount,
-    totalLessons: allLessons.length,
-    completedQuizzesCount
+    cardStyle: dark
+      ? 'border: 1px solid rgba(52, 211, 153, 0.30); background: linear-gradient(125deg, rgba(16, 185, 129, 0.09) 0%, rgba(15, 23, 42, 0.85) 70%);'
+      : 'border: 1px solid rgba(5, 150, 105, 0.26); background: linear-gradient(125deg, rgba(16, 185, 129, 0.06) 0%, rgba(240, 253, 250, 0.96) 72%);',
+    badgeHtml: dark
+      ? '<span class="text-[11px] font-semibold px-2.5 py-0.5 rounded-full border border-emerald-400/35 bg-emerald-500/15 text-emerald-300 inline-flex items-center gap-1"><span>✓</span><span>منجز</span></span>'
+      : '<span class="text-[11px] font-semibold px-2.5 py-0.5 rounded-full border border-emerald-600/25 bg-emerald-50 text-emerald-800 inline-flex items-center gap-1"><span>✓</span><span>منجز</span></span>',
+    titleClass: dark ? 'text-emerald-200' : 'text-emerald-900',
+    completeBtnStyle: dark
+      ? 'background-color: rgba(148, 163, 184, 0.12); color: #a7f3d0; border: 1px solid rgba(52, 211, 153, 0.28);'
+      : 'background-color: rgba(15, 23, 42, 0.04); color: #065f46; border: 1px solid rgba(5, 150, 105, 0.24);'
   };
 }
 
-function getTodayTasksByPlan() {
-  const grammar = STUDY_DATA.grammar || [];
-  const reading = STUDY_DATA.reading || [];
-  const listening = STUDY_DATA.listening || [];
-  const plan = state.profile.plan || 'month';
+function getUncompletedActionBtnStyle() {
+  const dark = isDarkThemeActive();
+  return dark
+    ? 'background-color: rgba(148, 163, 184, 0.09); color: var(--text-secondary); border: 1px solid rgba(148, 163, 184, 0.22);'
+    : 'background-color: rgba(15, 23, 42, 0.03); color: var(--text-secondary); border: 1px solid rgba(15, 23, 42, 0.14);';
+}
 
-  if (plan === 'week') {
-    return [
-      grammar[0],
-      grammar[1],
-      reading[0],
-      listening[0]
-    ].filter(Boolean);
+/* =====================================================================
+   نافذة تأكيد الإنجاز لمن لم يحل الكويز (خلفية صلبة غير شفافة)
+===================================================================== */
+function ensureUnfinishedQuizModal() {
+  if (document.getElementById('unsolvedQuizConfirmModal')) return;
+  const dark = isDarkThemeActive();
+  const modal = document.createElement('div');
+  modal.id = 'unsolvedQuizConfirmModal';
+  modal.className = 'hidden fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75';
+  modal.innerHTML = `
+    <div id="unsolvedQuizConfirmBox" style="background-color: ${dark ? '#111827' : '#ffffff'}; color: ${dark ? '#f8fafc' : '#0f172a'}; border: 1px solid rgba(251, 191, 36, 0.45);" class="w-full max-w-md rounded-2xl p-6 space-y-5 shadow-2xl">
+      <div class="space-y-2">
+        <span class="inline-block text-xs font-bold px-2.5 py-1 rounded-full bg-amber-500/20 text-amber-300 border border-amber-400/35">تنبيه قبل الإنجاز</span>
+        <h3 class="text-lg font-bold">أنت لم تحل الكويز بعد</h3>
+        <p class="text-sm leading-relaxed" style="color: ${dark ? '#cbd5e1' : '#334155'};">
+          أنت لم تحل الكويز بعد، هل متأكد تبي تحطه كمنجز؟
+        </p>
+      </div>
+      <div class="flex items-center justify-end gap-2.5">
+        <button
+          type="button"
+          onclick="cancelMarkLessonComplete()"
+          class="elevated-box px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold cursor-pointer"
+        >
+          إلغاء
+        </button>
+        <button
+          type="button"
+          onclick="confirmMarkLessonComplete()"
+          class="accent-btn px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold cursor-pointer"
+        >
+          نعم، حطه كمنجز
+        </button>
+      </div>
+    </div>
+  `;
+  document.body.appendChild(modal);
+}
+
+function syncUnfinishedQuizModalTheme() {
+  const box = document.getElementById('unsolvedQuizConfirmBox');
+  if (!box) return;
+  const dark = isDarkThemeActive();
+  box.style.backgroundColor = dark ? '#111827' : '#ffffff';
+  box.style.color = dark ? '#f8fafc' : '#0f172a';
+  const desc = box.querySelector('p');
+  if (desc) desc.style.color = dark ? '#cbd5e1' : '#334155';
+}
+
+function findLessonById(lessonId) {
+  return getAllLessonsFlat().find(u => u.id === lessonId) || null;
+}
+
+function openUnfinishedQuizModal(lessonId) {
+  ensureUnfinishedQuizModal();
+  syncUnfinishedQuizModalTheme();
+  pendingCompleteLessonId = lessonId;
+  const modal = document.getElementById('unsolvedQuizConfirmModal');
+  if (modal) modal.classList.remove('hidden');
+}
+
+function cancelMarkLessonComplete() {
+  pendingCompleteLessonId = null;
+  const modal = document.getElementById('unsolvedQuizConfirmModal');
+  if (modal) modal.classList.add('hidden');
+}
+
+function confirmMarkLessonComplete() {
+  const id = pendingCompleteLessonId;
+  cancelMarkLessonComplete();
+  if (id) {
+    commitLessonCompleteToggle(id);
+  }
+}
+
+/* =====================================================================
+   نافذة تقرير الكويز بعد الانتهاء (الدرجة + الوقت + كلام مناسب)
+===================================================================== */
+function ensureQuizReportModal() {
+  if (document.getElementById('quizReportModal')) return;
+  const dark = isDarkThemeActive();
+  const modal = document.createElement('div');
+  modal.id = 'quizReportModal';
+  modal.className = 'hidden fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75';
+  modal.innerHTML = `
+    <div id="quizReportModalBox" style="background-color: ${dark ? '#111827' : '#ffffff'}; color: ${dark ? '#f8fafc' : '#0f172a'}; border: 1px solid var(--fade-border);" class="w-full max-w-lg rounded-2xl p-6 space-y-5 shadow-2xl">
+      <div class="flex items-start justify-between gap-3">
+        <div class="space-y-1">
+          <span id="reportSectionBadge" class="accent-badge inline-block text-xs font-semibold px-2.5 py-0.5 rounded-full"></span>
+          <h3 id="reportQuizTitle" class="text-lg sm:text-xl font-bold">تقرير الكويز</h3>
+        </div>
+        <button
+          type="button"
+          onclick="closeQuizReportModal()"
+          class="elevated-box px-3 py-1.5 rounded-xl text-xs font-semibold cursor-pointer"
+        >
+          إغلاق
+        </button>
+      </div>
+
+      <div class="grid grid-cols-2 gap-3">
+        <div class="subtle-box rounded-xl p-4 space-y-1">
+          <div class="text-xs" style="color: var(--text-muted);">الدرجة</div>
+          <div id="reportScoreValue" class="text-xl sm:text-2xl font-extrabold" style="color: var(--accent-text);"></div>
+          <div id="reportScorePct" class="text-xs font-semibold" style="color: var(--text-secondary);"></div>
+        </div>
+
+        <div class="subtle-box rounded-xl p-4 space-y-1">
+          <div class="text-xs" style="color: var(--text-muted);">الوقت المستغرق</div>
+          <div id="reportTimeClock" class="text-xl sm:text-2xl font-extrabold font-en"></div>
+          <div id="reportTimeText" class="text-xs" style="color: var(--text-secondary);"></div>
+        </div>
+      </div>
+
+      <div id="reportMessageBox" class="rounded-xl p-4 space-y-1.5 border">
+        <div id="reportMessageHeading" class="text-sm font-bold"></div>
+        <p id="reportMessageBody" class="text-xs sm:text-sm leading-relaxed"></p>
+      </div>
+
+      <div class="flex flex-wrap items-center justify-end gap-2.5 pt-1">
+        <button
+          type="button"
+          id="reportGoMistakesBtn"
+          onclick="goToMistakesFromReport()"
+          class="hidden elevated-box px-4 py-2.5 rounded-xl text-xs sm:text-sm font-semibold cursor-pointer"
+        >
+          مراجعة بنك الأخطاء
+        </button>
+        <button
+          type="button"
+          onclick="closeQuizReportModal()"
+          class="accent-btn px-5 py-2.5 rounded-xl text-xs sm:text-sm font-semibold cursor-pointer"
+        >
+          إغلاق التقرير
+        </button>
+      </div>
+    </div>
+  `;
+  document.body.appendChild(modal);
+}
+
+function formatDurationArabic(totalSeconds) {
+  const safe = Math.max(0, Number(totalSeconds) || 0);
+  const mins = Math.floor(safe / 60);
+  const secs = safe % 60;
+  const clock = `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+
+  let readable = '';
+  if (mins > 0 && secs > 0) {
+    readable = `${mins} ${mins === 1 ? 'دقيقة' : 'دقائق'} و${secs} ${secs === 1 ? 'ثانية' : 'ثوانٍ'}`;
+  } else if (mins > 0) {
+    readable = `${mins} ${mins === 1 ? 'دقيقة' : 'دقائق'}`;
+  } else {
+    readable = `${secs} ${secs === 1 ? 'ثانية' : 'ثوانٍ'}`;
   }
 
-  if (plan === '15days') {
+  return { clock, readable };
+}
+
+function buildQuizReportCommentary(correctCount, totalCount, pct, elapsedSeconds) {
+  const name = (state.profile.name || '').trim() || 'بطل';
+  const wrongCount = Math.max(0, totalCount - correctCount);
+  const timeText = formatDurationArabic(elapsedSeconds).readable;
+
+  if (correctCount === totalCount && totalCount > 0) {
+    return {
+      heading: `ممتاز يا ${name}، درجة كاملة!`,
+      body: `أنهيت الكويز بدون أي خطأ خلال ${timeText}. تركيزك ممتاز وتطبيقك للقاعدة واضح، كمل بنفس الأسلوب.`,
+      boxClass: 'border-emerald-400/35 bg-emerald-500/15 text-emerald-200'
+    };
+  }
+
+  if (pct >= 70) {
+    return {
+      heading: `أداء جيد جداً يا ${name}`,
+      body: `حققت ${correctCount} من ${totalCount} في ${timeText}. باقي لك ${wrongCount} ${wrongCount === 1 ? 'سؤال' : 'أسئلة'} فقط؛ راجعها في بنك الأخطاء لتثبيت الفكرة بالكامل.`,
+      boxClass: 'border-teal-400/35 bg-teal-500/15 text-teal-200'
+    };
+  }
+
+  if (pct >= 50) {
+    return {
+      heading: `بداية طيبة وتحتاج تثبيت بسيط يا ${name}`,
+      body: `أنهيت الكويز خلال ${timeText} بدرجة ${correctCount} من ${totalCount}. تم حفظ الأخطاء في بنك الأخطاء لتراجعها وتفهم سببها بهدوء.`,
+      boxClass: 'border-amber-400/35 bg-amber-500/15 text-amber-200'
+    };
+  }
+
+  return {
+    heading: `فرصة ممتازة للتطوير يا ${name}`,
+    body: `الدرجة ${correctCount} من ${totalCount} في ${timeText}. راجع الشرح والأمثلة ثم عد للأسئلة في بنك الأخطاء وستلاحظ تحسناً سريعاً.`,
+    boxClass: 'border-rose-400/35 bg-rose-500/15 text-rose-200'
+  };
+}
+
+function openQuizReportModal(session, elapsedSeconds) {
+  ensureQuizReportModal();
+  const dark = isDarkThemeActive();
+  const box = document.getElementById('quizReportModalBox');
+  if (box) {
+    box.style.backgroundColor = dark ? '#111827' : '#ffffff';
+    box.style.color = dark ? '#f8fafc' : '#0f172a';
+  }
+
+  const questions = session?.questions || [];
+  const totalCount = questions.length;
+  const correctCount = questions.reduce((acc, q) => {
+    return acc + (session.answers?.[q.id] === q.correctIndex ? 1 : 0);
+  }, 0);
+  const pct = totalCount > 0 ? Math.round((correctCount / totalCount) * 100) : 0;
+  const duration = formatDurationArabic(elapsedSeconds);
+  const comment = buildQuizReportCommentary(correctCount, totalCount, pct, elapsedSeconds);
+
+  const badgeEl = document.getElementById('reportSectionBadge');
+  const titleEl = document.getElementById('reportQuizTitle');
+  const scoreValEl = document.getElementById('reportScoreValue');
+  const scorePctEl = document.getElementById('reportScorePct');
+  const timeClockEl = document.getElementById('reportTimeClock');
+  const timeTextEl = document.getElementById('reportTimeText');
+  const msgBoxEl = document.getElementById('reportMessageBox');
+  const msgHeadEl = document.getElementById('reportMessageHeading');
+  const msgBodyEl = document.getElementById('reportMessageBody');
+  const mistakesBtnEl = document.getElementById('reportGoMistakesBtn');
+
+  if (badgeEl) badgeEl.textContent = session?.sectionLabel || 'تقرير الكويز';
+  if (titleEl) titleEl.textContent = session?.title || 'تقرير الكويز';
+  if (scoreValEl) scoreValEl.textContent = `${correctCount} / ${totalCount}`;
+  if (scorePctEl) scorePctEl.textContent = `النسبة: ${pct}%`;
+  if (timeClockEl) timeClockEl.textContent = duration.clock;
+  if (timeTextEl) timeTextEl.textContent = duration.readable;
+
+  if (msgBoxEl) {
+    msgBoxEl.className = `rounded-xl p-4 space-y-1.5 border ${comment.boxClass}`;
+  }
+  if (msgHeadEl) msgHeadEl.textContent = comment.heading;
+  if (msgBodyEl) msgBodyEl.textContent = comment.body;
+
+  if (mistakesBtnEl) {
+    const hasSectionMistakes = (state.mistakes?.[session?.section] || []).length > 0;
+    mistakesBtnEl.classList.toggle('hidden', !hasSectionMistakes);
+  }
+
+  const modal = document.getElementById('quizReportModal');
+  if (modal) modal.classList.remove('hidden');
+}
+
+function closeQuizReportModal() {
+  const modal = document.getElementById('quizReportModal');
+  if (modal) modal.classList.add('hidden');
+  renderAll();
+}
+
+function goToMistakesFromReport() {
+  const modal = document.getElementById('quizReportModal');
+  if (modal) modal.classList.add('hidden');
+  navigateTo('mistakes');
+}
+
+/* =====================================================================
+   حساب الأيام المتبقية والتقدم والخطط
+===================================================================== */
+function getSafeUnits() {
+  return typeof UNITS_BY_SECTION !== 'undefined' && UNITS_BY_SECTION
+    ? UNITS_BY_SECTION
+    : { quick: [], grammar: [], reading: [], listening: [] };
+}
+
+function getQuickFoundationLessons() {
+  const units = getSafeUnits();
+  if (Array.isArray(units.quick) && units.quick.length) {
+    return units.quick;
+  }
+  if (typeof QUICK_FOUNDATION_UNITS !== 'undefined' && Array.isArray(QUICK_FOUNDATION_UNITS)) {
+    return QUICK_FOUNDATION_UNITS;
+  }
+  return [];
+}
+
+function getAllLessonsFlat() {
+  const units = getSafeUnits();
+  return [
+    ...getQuickFoundationLessons(),
+    ...(units.grammar || []),
+    ...(units.reading || []),
+    ...(units.listening || [])
+  ];
+}
+
+function getCoreCurriculumLessons() {
+  const units = getSafeUnits();
+  return [
+    ...(units.grammar || []),
+    ...(units.reading || []),
+    ...(units.listening || [])
+  ];
+}
+
+function getPlanLessons(planKey) {
+  const units = getSafeUnits();
+  const quick = getQuickFoundationLessons();
+  const grammar = units.grammar || [];
+  const reading = units.reading || [];
+  const listening = units.listening || [];
+
+  if (planKey === 'quick' || planKey === 'week') {
+    return quick;
+  }
+
+  if (planKey === '15days') {
     return [
       grammar[0],
-      grammar[1],
       reading[0],
-      reading[1],
       listening[0]
     ].filter(Boolean);
   }
 
   return [
     grammar[0],
-    reading[0],
-    listening[0]
+    reading[0]
   ].filter(Boolean);
 }
 
-function renderAllViews() {
-  renderUserAvatars();
-  renderSidebarMeta();
-  renderDashboard();
-  renderPlanView();
-  renderMistakesView();
-  renderProfileView();
-  renderSettingsProfileForm();
-  renderResetCodeBox();
+function applyPlanToUnitsAndSections(planKey) {
+  if (planKey === 'quick' || planKey === 'week') {
+    activePlanSection = 'quick';
+  } else if (activePlanSection === 'quick') {
+    activePlanSection = 'grammar';
+  }
+  expandedLessonId = null;
 }
 
-function renderSidebarMeta() {
-  document.getElementById('sidebarExamDate').textContent = state.profile.examDate || '—';
-  document.getElementById('sidebarMistakesTotal').textContent = getTotalMistakesCount();
+function calcDaysRemaining(dateStr) {
+  if (!dateStr) return 0;
+  const now = new Date();
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const [y, m, d] = dateStr.split('-').map(Number);
+  const target = new Date(y, m - 1, d);
+  return Math.ceil((target - today) / (1000 * 60 * 60 * 24));
+}
 
-  document.querySelectorAll('.nav-btn').forEach(btn => {
-    btn.classList.toggle('active-nav', btn.getAttribute('data-nav') === activeNav);
+function calcOverallProgress() {
+  const all = getCoreCurriculumLessons();
+  const total = all.length * 2;
+  if (!total) return 0;
+  const done = state.completedLessons.length + state.completedQuizzes.length;
+  return Math.min(100, Math.round((done / total) * 100));
+}
+
+/* =====================================================================
+   عرض الرئيسية
+===================================================================== */
+const PLAN_LABELS = {
+  month: 'خطة شهر (30 يوم)',
+  '15days': 'خطة 15 يوم',
+  week: 'خطة أسبوع (7 أيام)',
+  quick: 'التأسيس المستعجل'
+};
+
+function selectOnboardingPlan(planKey) {
+  const hidden = document.getElementById('onboardingPlanInput');
+  if (hidden) hidden.value = planKey;
+  document.querySelectorAll('.ob-plan-btn').forEach(btn => {
+    const active = btn.dataset.plan === planKey;
+    btn.className = `ob-plan-btn ${active ? 'accent-btn' : 'subtle-box'} rounded-xl py-2.5 px-2 text-xs font-semibold cursor-pointer transition text-center`;
   });
+  applySectionFade();
+}
+
+function arrangeDashboardQuickActionButtons() {
+  const dash = document.getElementById('view-dashboard');
+  if (!dash) return;
+
+  const allBtns = Array.from(dash.querySelectorAll('button, a'));
+  const planBtn = allBtns.find(el =>
+    (el.textContent || '').includes('دخول الخطة والوحدات') ||
+    (el.getAttribute('onclick') || '').includes("navigateTo('plan')")
+  );
+  const mistakesBtn = allBtns.find(el =>
+    (el.textContent || '').includes('بنك الأخطاء') ||
+    (el.getAttribute('onclick') || '').includes("navigateTo('mistakes')")
+  );
+
+  if (planBtn && mistakesBtn) {
+    const parent = planBtn.parentElement;
+    if (parent && mistakesBtn.parentElement === parent) {
+      parent.classList.remove('flex-col', 'space-y-2', 'space-y-2.5', 'space-y-3', 'grid');
+      parent.classList.add('flex', 'flex-wrap', 'items-center', 'gap-3');
+      parent.appendChild(planBtn);
+      parent.appendChild(mistakesBtn);
+    }
+  }
+}
+
+function hideDashboardPlanControls() {
+  const dash = document.getElementById('view-dashboard');
+  if (!dash) return;
+
+  dash.querySelectorAll('select, [data-plan-switcher], [id*="planSwitch"], [id*="PlanSwitch"]').forEach(el => {
+    const holder = el.closest('[data-plan-box]') || el;
+    holder.classList.add('hidden');
+  });
+
+  dash.querySelectorAll('button').forEach(btn => {
+    const fnAttr = btn.getAttribute('onclick') || '';
+    if (fnAttr.includes('changeStudyPlan')) {
+      btn.classList.add('hidden');
+    }
+  });
+}
+
+function updateTodayTasksHeaderAndNotice() {
+  const tasksListEl = document.getElementById('todayTasksList');
+  if (!tasksListEl) return;
+
+  const containerCard = tasksListEl.closest('.surface-card, .subtle-box, section, div');
+  if (containerCard) {
+    containerCard.querySelectorAll('h2, h3, span, p').forEach(el => {
+      if (el === tasksListEl || tasksListEl.contains(el)) return;
+      const txt = (el.textContent || '').trim();
+      if (txt === 'مهام اليوم حسب الخطة' || txt.startsWith('مهام اليوم حسب الخطة')) {
+        el.textContent = 'مهام اليوم';
+      }
+    });
+  }
+
+  let noticeEl = document.getElementById('todayPlanSettingsNotice');
+  if (!noticeEl) {
+    noticeEl = document.createElement('p');
+    noticeEl.id = 'todayPlanSettingsNotice';
+    noticeEl.className = 'text-xs mt-3';
+    noticeEl.style.color = 'var(--text-muted)';
+    noticeEl.textContent = 'تقدر تغير الخطة من الإعدادات';
+    tasksListEl.insertAdjacentElement('afterend', noticeEl);
+  } else {
+    noticeEl.textContent = 'تقدر تغير الخطة من الإعدادات';
+  }
 }
 
 function renderDashboard() {
-  const name = state.profile.name || 'بطل ستيب';
-  document.getElementById('greetingTitle').textContent = `مرحبا ${name}.`;
+  arrangeDashboardQuickActionButtons();
+  hideDashboardPlanControls();
 
-  const activePlan = state.profile.plan || 'month';
-  const planSubtitleEl = document.getElementById('activePlanSubtitle');
-  if (planSubtitleEl) planSubtitleEl.textContent = getPlanNameAr(activePlan);
+  const displayName = (state.profile.name || '').trim() || 'بطل';
+  const currentPlan = state.profile.plan || 'month';
+  const greetingEl = document.getElementById('greetingTitle');
+  if (greetingEl) greetingEl.textContent = `مرحبا ${displayName}.`;
 
-  document.querySelectorAll('.dash-plan-btn').forEach(btn => {
-    const isCurrent = btn.getAttribute('data-dash-plan') === activePlan;
-    btn.className = isCurrent
-      ? 'dash-plan-btn px-3 py-1.5 rounded-lg text-xs font-semibold accent-btn cursor-pointer transition'
-      : 'dash-plan-btn px-3 py-1.5 rounded-lg text-xs font-medium elevated-box cursor-pointer transition';
-  });
+  const planSub = document.getElementById('activePlanSubtitle');
+  if (planSub) planSub.textContent = PLAN_LABELS[currentPlan] || PLAN_LABELS.month;
 
-  const days = getDaysRemaining(state.profile.examDate);
+  const days = calcDaysRemaining(state.profile.examDate);
   const numEl = document.getElementById('daysRemainingNum');
-  const labelEl = document.getElementById('daysRemainingLabel');
-  const mobileBadge = document.getElementById('mobileDaysBadge');
-  const captionEl = document.getElementById('examDateCaption');
+  const lblEl = document.getElementById('daysRemainingLabel');
+  const mobBadge = document.getElementById('mobileDaysBadge');
 
-  if (days > 0) {
-    numEl.textContent = days;
-    labelEl.textContent = days === 1 ? 'يوم متبقٍ' : 'أيام متبقية';
-    mobileBadge.textContent = `متبقي ${days} يوم`;
-    captionEl.textContent = `موعد الاختبار: ${state.profile.examDate}`;
-  } else if (days === 0) {
-    numEl.textContent = 'اليوم';
-    labelEl.textContent = 'موعد الاختبار';
-    mobileBadge.textContent = 'اختبارك اليوم';
-    captionEl.textContent = `بالتوفيق في اختبار اليوم (${state.profile.examDate})`;
-  } else {
-    numEl.textContent = Math.abs(days);
-    labelEl.textContent = 'يوم منذ موعد الاختبار';
-    mobileBadge.textContent = 'مراجعة ستيب';
-    captionEl.textContent = `كان الموعد المحدد: ${state.profile.examDate}`;
-  }
-
-  const prog = calculateOverallProgress();
-  document.getElementById('overallProgressText').textContent = `${prog.percent}%`;
-  document.getElementById('overallProgressBar').style.width = `${prog.percent}%`;
-  document.getElementById('progressBreakdown').innerHTML = `
-    <span>الدروس المنجزة: <strong>${prog.completedLessonsCount}</strong> من ${prog.totalLessons}</span>
-    <span>•</span>
-    <span>اختبارات الدروس المحلولة: <strong>${prog.completedQuizzesCount}</strong> من ${prog.totalLessons}</span>
-    <span>•</span>
-    <span>الأخطاء المسجلة: <strong>${getTotalMistakesCount()}</strong></span>
-  `;
-
-  const tasks = getTodayTasksByPlan();
-  const doneTasksCount = tasks.filter(t => state.completedLessons.includes(t.id)).length;
-  document.getElementById('todayTasksBadge').textContent = `${getPlanNameAr(activePlan)} • ${doneTasksCount} من ${tasks.length} مكتمل`;
-
-  const listEl = document.getElementById('todayTasksList');
-  listEl.innerHTML = tasks.map(lesson => {
-    const isDone = state.completedLessons.includes(lesson.id);
-    const quizDone = state.completedQuizzes.includes(lesson.id);
-    return `
-      <div class="subtle-box rounded-xl p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-        <div class="space-y-1">
-          <div class="flex flex-wrap items-center gap-2">
-            <span class="accent-badge text-[11px] font-semibold px-2.5 py-0.5 rounded-full">${getSectionNameAr(lesson.section)}</span>
-            <span class="text-xs" style="color: var(--text-muted);">${escapeHtml(lesson.duration)}</span>
-            ${isDone ? `<span class="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-500">مكتمل</span>` : ''}
-            ${quizDone ? `<span class="text-[11px] font-semibold px-2 py-0.5 rounded-full accent-badge">تم حل الكويز</span>` : ''}
-          </div>
-          <div class="font-bold text-sm sm:text-base">${escapeHtml(lesson.title)}</div>
-          <div class="text-xs" style="color: var(--text-secondary);">${escapeHtml(lesson.summary)}</div>
-        </div>
-        <div class="flex items-center gap-2 shrink-0">
-          <button
-            type="button"
-            onclick="openLessonInPlan('${lesson.section}', '${lesson.id}')"
-            class="elevated-box px-3.5 py-2 rounded-xl text-xs font-semibold cursor-pointer"
-          >
-            فتح الدرس
-          </button>
-          <button
-            type="button"
-            onclick="startLessonQuiz('${lesson.id}')"
-            class="accent-btn px-3.5 py-2 rounded-xl text-xs font-semibold cursor-pointer"
-          >
-            اختبار الدرس
-          </button>
-        </div>
-      </div>
-    `;
-  }).join('');
-}
-
-function switchPlanSection(section) {
-  activePlanSection = section;
-  expandedLessonId = null;
-  renderPlanView();
-  applySectionFade();
-}
-
-function openLessonInPlan(section, lessonId) {
-  activeNav = 'plan';
-  activePlanSection = section;
-  expandedLessonId = lessonId;
-
-  ['dashboard', 'plan', 'mistakes', 'profile', 'settings'].forEach(name => {
-    const el = document.getElementById(`view-${name}`);
-    if (el) el.classList.toggle('hidden', name !== 'plan');
-  });
-
-  renderAllViews();
-  applySectionFade();
-  resetScrollToTop();
-}
-
-function toggleExpandLesson(lessonId) {
-  expandedLessonId = expandedLessonId === lessonId ? null : lessonId;
-  renderPlanView();
-}
-
-function renderPlanView() {
-  document.querySelectorAll('.plan-tab-btn').forEach(btn => {
-    const active = btn.getAttribute('data-section-tab') === activePlanSection;
-    btn.className = active
-      ? 'plan-tab-btn py-2.5 px-3 rounded-xl text-xs sm:text-sm font-bold accent-btn cursor-pointer transition text-center'
-      : 'plan-tab-btn py-2.5 px-3 rounded-xl text-xs sm:text-sm font-medium subtle-box cursor-pointer transition text-center';
-  });
-
-  const lessons = STUDY_DATA[activePlanSection] || [];
-  const container = document.getElementById('planSectionList');
-
-  container.innerHTML = lessons.map((lesson, idx) => {
-    const isExpanded = expandedLessonId === lesson.id;
-    const isCompleted = state.completedLessons.includes(lesson.id);
-    const isQuizDone = state.completedQuizzes.includes(lesson.id);
-
-    return `
-      <div class="surface-card rounded-2xl overflow-hidden transition">
-        <button
-          type="button"
-          onclick="toggleExpandLesson('${lesson.id}')"
-          class="w-full p-4 sm:p-5 flex items-center justify-between gap-3 text-right cursor-pointer"
-        >
-          <div class="space-y-1">
-            <div class="flex flex-wrap items-center gap-2">
-              <span class="text-xs font-mono px-2 py-0.5 rounded-md elevated-box">0${idx + 1}</span>
-              <span class="text-xs" style="color: var(--text-muted);">${escapeHtml(lesson.duration)}</span>
-              ${isCompleted ? `<span class="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-500">مكتمل</span>` : ''}
-              ${isQuizDone ? `<span class="text-[11px] font-semibold px-2.5 py-0.5 rounded-full accent-badge">اختبار محلول</span>` : ''}
-            </div>
-            <div class="font-bold text-base">${escapeHtml(lesson.title)}</div>
-            <div class="text-xs sm:text-sm" style="color: var(--text-secondary);">${escapeHtml(lesson.summary)}</div>
-          </div>
-
-          <div class="flex items-center gap-2 shrink-0">
-            <span class="text-xs font-medium hidden sm:inline" style="color: var(--accent-text);">
-              ${isExpanded ? 'إخفاء المحتوى' : 'عرض المحتوى'}
-            </span>
-            <svg class="w-5 h-5 transition-transform duration-200 ${isExpanded ? 'rotate-180' : ''}" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7" />
-            </svg>
-          </div>
-        </button>
-
-        ${isExpanded ? renderExpandedLessonContent(lesson, isCompleted) : ''}
-      </div>
-    `;
-  }).join('');
-}
-
-function renderExpandedLessonContent(lesson, isCompleted) {
-  let bodyHtml = '';
-
-  if (lesson.section === 'grammar') {
-    bodyHtml = `
-      <div class="subtle-box rounded-xl p-4 space-y-2">
-        <div class="text-xs font-bold" style="color: var(--accent-text);">القاعدة والملخص</div>
-        <p class="text-sm leading-relaxed">${escapeHtml(lesson.explanation)}</p>
-      </div>
-      <div class="space-y-2.5">
-        <div class="text-xs font-bold" style="color: var(--text-secondary);">أمثلة تطبيقية</div>
-        ${(lesson.examples || []).map(ex => `
-          <div class="subtle-box rounded-xl p-3.5 space-y-1">
-            <div class="font-semibold text-sm text-left" dir="ltr">${escapeHtml(ex.en)}</div>
-            <div class="text-xs" style="color: var(--text-secondary);">${escapeHtml(ex.ar)}</div>
-            <div class="text-xs" style="color: var(--accent-text);">السبب: ${escapeHtml(ex.note)}</div>
-          </div>
-        `).join('')}
-      </div>
-    `;
-  } else if (lesson.section === 'reading') {
-    bodyHtml = `
-      <div class="subtle-box rounded-xl p-4 space-y-2">
-        <div class="flex items-center justify-between">
-          <span class="text-xs font-bold" style="color: var(--accent-text);">النص القرائي (Reading Passage)</span>
-          <span class="text-[11px]" style="color: var(--text-muted);">اقرأ بتركيز ثم انتقل للاختبار</span>
-        </div>
-        <p class="text-sm leading-8 text-left" dir="ltr">${escapeHtml(lesson.passage)}</p>
-      </div>
-      <div class="subtle-box rounded-xl p-4 space-y-1.5">
-        <div class="text-xs font-bold" style="color: var(--accent-text);">الفكرة العامة والترجمة المختصرة</div>
-        <p class="text-xs sm:text-sm leading-relaxed" style="color: var(--text-secondary);">${escapeHtml(lesson.arabicSummary)}</p>
-      </div>
-    `;
-  } else if (lesson.section === 'listening') {
-    const listened = state.listenedLessons.includes(lesson.id);
-    bodyHtml = `
-      <div class="subtle-box rounded-xl p-4 space-y-3">
-        <div class="flex flex-wrap items-center justify-between gap-2">
-          <span class="text-xs font-bold" style="color: var(--accent-text);">جلسة الاستماع التفاعلية</span>
-          <span id="listenStatus-${lesson.id}" class="text-xs px-2.5 py-0.5 rounded-full ${listened ? 'bg-emerald-500/15 text-emerald-500 font-semibold' : 'elevated-box'}">
-            ${listened ? 'تم الاستماع' : 'لم يتم الاستماع بعد'}
-          </span>
-        </div>
-        <p class="text-xs leading-relaxed" style="color: var(--text-secondary);">
-          استمع للنص الإنجليزي أولاً وحاول فهم المعنى العام قبل قراءة التفريغ النصي.
-        </p>
-        <div class="flex flex-wrap gap-2">
-          <button
-            type="button"
-            onclick="playListeningAudio('${lesson.id}')"
-            class="accent-btn px-4 py-2 rounded-xl text-xs font-semibold cursor-pointer"
-          >
-            تشغيل الاستماع
-          </button>
-          <button
-            type="button"
-            onclick="stopListeningAudio()"
-            class="elevated-box px-3.5 py-2 rounded-xl text-xs font-medium cursor-pointer"
-          >
-            إيقاف الصوت
-          </button>
-          <button
-            type="button"
-            onclick="toggleTranscriptBox('${lesson.id}')"
-            class="elevated-box px-3.5 py-2 rounded-xl text-xs font-medium cursor-pointer"
-          >
-            إظهار / إخفاء النص
-          </button>
-        </div>
-        <div id="transcriptBox-${lesson.id}" class="hidden pt-3 border-t space-y-2" style="border-color: var(--border-color);">
-          <div class="text-xs font-bold" style="color: var(--accent-text);">النص الإنجليزي (Transcript):</div>
-          <p class="text-sm leading-relaxed text-left" dir="ltr">${escapeHtml(lesson.transcript)}</p>
-          <p class="text-xs leading-relaxed" style="color: var(--text-secondary);">الترجمة: ${escapeHtml(lesson.arabicSummary)}</p>
-        </div>
-      </div>
-    `;
-  }
-
-  return `
-    <div class="px-4 sm:px-5 pb-5 pt-2 border-t space-y-4" style="border-color: var(--border-color);">
-      ${bodyHtml}
-      <div class="flex flex-wrap items-center justify-between gap-3 pt-2">
-        <button
-          type="button"
-          onclick="toggleLessonCompleted('${lesson.id}')"
-          class="px-4 py-2.5 rounded-xl text-xs font-semibold cursor-pointer transition ${isCompleted ? 'bg-emerald-500/15 text-emerald-500 border border-emerald-500/30' : 'elevated-box'}"
-        >
-          ${isCompleted ? 'مكتمل (إلغاء الإكمال)' : 'تحديد الدرس كمكتمل'}
-        </button>
-
-        <button
-          type="button"
-          onclick="startLessonQuiz('${lesson.id}')"
-          class="accent-btn px-5 py-2.5 rounded-xl text-xs font-semibold cursor-pointer"
-        >
-          بدء اختبار الدرس (${(lesson.quiz || []).length} أسئلة)
-        </button>
-      </div>
-    </div>
-  `;
-}
-
-function toggleLessonCompleted(lessonId) {
-  const idx = state.completedLessons.indexOf(lessonId);
-  if (idx > -1) {
-    state.completedLessons.splice(idx, 1);
-    showToast('تم إلغاء إكمال الدرس.');
-  } else {
-    state.completedLessons.push(lessonId);
-    showToast('تم تحديد الدرس كمكتمل.');
-  }
-  saveState();
-  renderAllViews();
-}
-
-function playListeningAudio(lessonId) {
-  const lesson = findLessonById(lessonId);
-  if (!lesson || !lesson.transcript) return;
-
-  if (!state.listenedLessons.includes(lessonId)) {
-    state.listenedLessons.push(lessonId);
-    saveState();
-    const badge = document.getElementById(`listenStatus-${lessonId}`);
-    if (badge) {
-      badge.textContent = 'تم الاستماع';
-      badge.className = 'text-xs px-2.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-500 font-semibold';
+  if (numEl && lblEl && mobBadge) {
+    if (days > 0) {
+      numEl.textContent = days;
+      lblEl.textContent = days === 1 ? 'يوم متبقٍ' : 'أيام متبقية';
+      mobBadge.textContent = `باقي ${days} ${days === 1 ? 'يوم' : 'أيام'}`;
+    } else if (days === 0) {
+      numEl.textContent = 'اليوم';
+      lblEl.textContent = 'موعد الاختبار';
+      mobBadge.textContent = 'الاختبار اليوم';
+    } else {
+      numEl.textContent = Math.abs(days);
+      lblEl.textContent = 'يوم مضى على التاريخ المحدد';
+      mobBadge.textContent = 'راجع التاريخ';
     }
   }
 
-  if ('speechSynthesis' in window) {
-    window.speechSynthesis.cancel();
-    const utter = new SpeechSynthesisUtterance(lesson.transcript);
-    utter.lang = 'en-US';
-    utter.rate = 0.95;
-    window.speechSynthesis.speak(utter);
-    showToast('جاري تشغيل النص الصوتي...');
-  } else {
-    document.getElementById(`transcriptBox-${lessonId}`)?.classList.remove('hidden');
-    showToast('المتصفح لا يدعم النطق الصوتي؛ تم إظهار النص للقراءة.');
-  }
-}
+  const examCaption = document.getElementById('examDateCaption');
+  const sidebarDate = document.getElementById('sidebarExamDate');
+  if (examCaption) examCaption.textContent = `تاريخ الاختبار: ${state.profile.examDate || 'غير محدد'}`;
+  if (sidebarDate) sidebarDate.textContent = state.profile.examDate || 'غير محدد';
 
-function stopListeningAudio() {
-  if ('speechSynthesis' in window) {
-    window.speechSynthesis.cancel();
-  }
-}
-
-function toggleTranscriptBox(lessonId) {
-  const box = document.getElementById(`transcriptBox-${lessonId}`);
-  if (box) box.classList.toggle('hidden');
-}
-
-function startLessonQuiz(lessonId) {
-  const lesson = findLessonById(lessonId);
-  if (!lesson || !lesson.quiz || !lesson.quiz.length) {
-    showToast('لا توجد أسئلة متاحة لهذا الدرس.');
-    return;
-  }
-
-  pendingCompleteLessonId = lesson.id;
-  openQuizRunner({
-    mode: 'lesson',
-    section: lesson.section,
-    lessonId: lesson.id,
-    title: `اختبار درس: ${lesson.title}`,
-    questions: lesson.quiz.map((q, i) => ({
-      id: `${lesson.id}-q${i}`,
-      section: lesson.section,
-      lessonId: lesson.id,
-      lessonTitle: lesson.title,
-      prompt: q.q,
-      options: q.options,
-      answerIndex: q.answer,
-      explanation: q.explanation
-    }))
-  });
-}
-
-function switchMistakeTab(section) {
-  activeMistakeTab = section;
-  renderMistakesView();
-  applySectionFade();
-}
-
-function launchMistakeSectionQuiz() {
-  const section = activeMistakeTab;
-  const items = state.mistakes[section] || [];
-  if (!items.length) {
-    showToast(`لا توجد أخطاء مسجلة في قسم ${getSectionNameAr(section)} حالياً.`);
-    return;
-  }
-
-  pendingCompleteLessonId = null;
-  openQuizRunner({
-    mode: 'mistakes',
-    section,
-    lessonId: null,
-    title: `كويز أخطاء ${getSectionNameAr(section)}`,
-    questions: items.map(m => ({
-      id: m.id,
-      section: m.section || section,
-      lessonId: m.lessonId,
-      lessonTitle: m.lessonTitle,
-      prompt: m.prompt,
-      options: m.options,
-      answerIndex: m.answerIndex,
-      explanation: m.explanation
-    }))
-  });
-}
-
-function renderMistakesView() {
-  const gCount = state.mistakes.grammar?.length || 0;
-  const rCount = state.mistakes.reading?.length || 0;
-  const lCount = state.mistakes.listening?.length || 0;
-
-  document.getElementById('count-mistake-grammar').textContent = gCount;
-  document.getElementById('count-mistake-reading').textContent = rCount;
-  document.getElementById('count-mistake-listening').textContent = lCount;
-
-  document.querySelectorAll('.mistake-tab-btn').forEach(btn => {
-    const active = btn.getAttribute('data-mistake-tab') === activeMistakeTab;
-    btn.className = active
-      ? 'mistake-tab-btn py-2.5 px-3 rounded-xl text-xs sm:text-sm font-bold accent-btn cursor-pointer transition flex items-center justify-center gap-2'
-      : 'mistake-tab-btn py-2.5 px-3 rounded-xl text-xs sm:text-sm font-medium subtle-box cursor-pointer transition flex items-center justify-center gap-2';
-  });
-
-  const items = state.mistakes[activeMistakeTab] || [];
-  const container = document.getElementById('mistakeSectionItems');
-
-  if (!items.length) {
-    container.innerHTML = `
-      <div class="surface-card rounded-2xl p-8 text-center space-y-2">
-        <div class="font-bold text-base">لا توجد أخطاء في قسم ${getSectionNameAr(activeMistakeTab)}</div>
-        <p class="text-xs sm:text-sm" style="color: var(--text-secondary);">
-          أي سؤال تخطئ فيه أثناء اختبارات ${getSectionNameAr(activeMistakeTab)} سيُحفظ هنا تلقائياً لتتدرب عليه لاحقاً.
-        </p>
-      </div>
+  const pct = calcOverallProgress();
+  const allLessons = getCoreCurriculumLessons();
+  const progText = document.getElementById('overallProgressText');
+  const progBar = document.getElementById('overallProgressBar');
+  const progBreak = document.getElementById('progressBreakdown');
+  if (progText) progText.textContent = `${pct}%`;
+  if (progBar) progBar.style.width = `${pct}%`;
+  if (progBreak) {
+    progBreak.innerHTML = `
+      <span>الدروس المنجزة: <strong class="text-emerald-300">${state.completedLessons.length} / ${allLessons.length}</strong></span>
+      <span>كويزات الوحدات المنجزة: <strong>${state.completedQuizzes.length} / ${allLessons.length}</strong></span>
     `;
-    return;
   }
 
-  container.innerHTML = items.map((m, idx) => {
-    const correctText = m.options?.[m.answerIndex] ?? '';
-    const chosenText = typeof m.chosenIndex === 'number' ? (m.options?.[m.chosenIndex] ?? '—') : '—';
-    return `
-      <div class="surface-card rounded-2xl p-5 space-y-3">
-        <div class="flex flex-wrap items-center justify-between gap-2">
-          <div class="flex items-center gap-2">
-            <span class="accent-badge text-xs font-semibold px-2.5 py-0.5 rounded-full">${getSectionNameAr(activeMistakeTab)}</span>
-            <span class="text-xs" style="color: var(--text-muted);">${escapeHtml(m.lessonTitle || '')}</span>
+  updateTodayTasksHeaderAndNotice();
+
+  const todayItems = getPlanLessons(currentPlan);
+  const doneToday = todayItems.filter(item => state.completedLessons.includes(item.id)).length;
+  const badgeEl = document.getElementById('todayTasksBadge');
+  if (badgeEl) badgeEl.textContent = `${doneToday} من ${todayItems.length} منجز`;
+
+  const tasksListEl = document.getElementById('todayTasksList');
+  if (tasksListEl) {
+    tasksListEl.innerHTML = todayItems.map(item => {
+      const isDone = state.completedLessons.includes(item.id);
+      const vis = getCompletedLessonVisuals(isDone);
+      return `
+        <div data-completed-lesson="${isDone ? '1' : '0'}" style="${vis.cardStyle}" class="subtle-box rounded-xl p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 transition">
+          <div class="space-y-1">
+            <div class="flex flex-wrap items-center gap-2">
+              <span class="accent-badge text-[11px] font-semibold px-2.5 py-0.5 rounded-full">${item.sectionLabel}</span>
+              <span class="text-xs" style="color: var(--text-muted);">${item.duration}</span>
+              ${vis.badgeHtml}
+            </div>
+            <div class="font-bold text-sm ${vis.titleClass}">${escapeHtml(item.title)}</div>
           </div>
           <button
             type="button"
-            onclick="removeMistakeItem('${activeMistakeTab}', '${m.id}')"
-            class="text-xs px-3 py-1 rounded-lg subtle-box hover:text-rose-500 cursor-pointer"
+            onclick="jumpToLesson('${item.section}', '${item.id}')"
+            style="${vis.completeBtnStyle}"
+            class="${isDone ? '' : 'accent-btn'} px-4 py-2 rounded-xl text-xs font-semibold cursor-pointer shrink-0 transition"
           >
-            حذف من البنك
+            ${isDone ? 'منجز ✓ • فتح الدرس' : 'ابدأ الآن'}
           </button>
         </div>
+      `;
+    }).join('');
+  }
 
-        <div class="font-bold text-sm sm:text-base text-left" dir="ltr">${idx + 1}. ${escapeHtml(m.prompt)}</div>
+  applySectionFade();
+}
 
-        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
-          <div class="rounded-xl p-3 bg-rose-500/10 border border-rose-500/30">
-            <span style="color: var(--text-muted);">إجابتك السابقة:</span>
-            <div class="font-semibold text-rose-500 mt-0.5 text-left" dir="ltr">${escapeHtml(chosenText)}</div>
+function jumpToLesson(section, lessonId) {
+  activePlanSection = section;
+  expandedLessonId = lessonId;
+  navigateTo('plan');
+}
+
+/* =====================================================================
+   الخطة والوحدات
+===================================================================== */
+function switchPlanSection(section) {
+  activePlanSection = section;
+  expandedLessonId = null;
+  renderPlanSection();
+  resetScrollToTop();
+}
+
+function toggleLessonAccordion(lessonId) {
+  const nextId = expandedLessonId === lessonId ? null : lessonId;
+  expandedLessonId = nextId;
+
+  document.querySelectorAll('[data-lesson-card]').forEach(card => {
+    const id = card.getAttribute('data-lesson-card');
+    const isOpen = id === nextId;
+    const btn = card.querySelector('[data-lesson-trigger]');
+    const drawer = card.querySelector('.accordion-drawer');
+    const chevron = card.querySelector('.chevron-icon');
+    if (btn) btn.setAttribute('aria-expanded', String(isOpen));
+    if (drawer) drawer.classList.toggle('is-open', isOpen);
+    if (chevron) chevron.classList.toggle('is-open-chevron', isOpen);
+  });
+}
+
+function markAudioListened(lessonId) {
+  if (!state.listenedLessons.includes(lessonId)) {
+    state.listenedLessons.push(lessonId);
+    saveState();
+    showToast('تم تسجيل الاستماع؛ يمكنك الآن بدء الاختبار.');
+    renderPlanSection();
+  }
+}
+
+function renderPlanSection() {
+  document.querySelectorAll('.plan-tab-btn').forEach(btn => {
+    const active = btn.dataset.sectionTab === activePlanSection;
+    btn.className = `plan-tab-btn py-2.5 px-3.5 rounded-xl text-xs sm:text-sm font-semibold cursor-pointer transition text-center ${active ? 'accent-btn' : 'subtle-box'}`;
+  });
+
+  const units = getSafeUnits();
+  const items = activePlanSection === 'quick'
+    ? getQuickFoundationLessons()
+    : (units[activePlanSection] || []);
+  const container = document.getElementById('planSectionList');
+  if (!container) return;
+
+  const idleBtnStyle = getUncompletedActionBtnStyle();
+
+  container.innerHTML = items.map(item => {
+    const isOpen = expandedLessonId === item.id;
+    const isCompleted = state.completedLessons.includes(item.id);
+    const isQuizDone = state.completedQuizzes.includes(item.id);
+    const isListened = state.listenedLessons.includes(item.id);
+    const listeningQuizUnlocked = activePlanSection !== 'listening' || isListened;
+    const qCount = (item.questions || []).length;
+    const hasQuiz = qCount > 0;
+    const vis = getCompletedLessonVisuals(isCompleted);
+    const completeBtnStyle = isCompleted ? vis.completeBtnStyle : idleBtnStyle;
+
+    return `
+      <div data-lesson-card="${item.id}" data-completed-lesson="${isCompleted ? '1' : '0'}" style="${vis.cardStyle}" class="surface-card rounded-2xl overflow-hidden transition">
+        <button
+          type="button"
+          data-lesson-trigger
+          onclick="toggleLessonAccordion('${item.id}')"
+          aria-expanded="${isOpen}"
+          class="w-full p-4 sm:p-5 flex items-center justify-between gap-3 text-right cursor-pointer hover:opacity-95 transition"
+        >
+          <div class="space-y-1">
+            <div class="flex flex-wrap items-center gap-2">
+              <span class="accent-badge text-[11px] font-semibold px-2.5 py-0.5 rounded-full">${item.sectionLabel}</span>
+              <span class="text-xs" style="color: var(--text-muted);">${item.duration}</span>
+              ${vis.badgeHtml}
+              ${isQuizDone ? '<span class="text-xs font-semibold text-emerald-300">• اختبار محلول</span>' : ''}
+            </div>
+            <div class="font-bold text-base ${vis.titleClass}">${escapeHtml(item.title)}</div>
           </div>
-          <div class="rounded-xl p-3 bg-emerald-500/10 border border-emerald-500/30">
-            <span style="color: var(--text-muted);">الإجابة الصحيحة:</span>
-            <div class="font-semibold text-emerald-500 mt-0.5 text-left" dir="ltr">${escapeHtml(correctText)}</div>
-          </div>
-        </div>
 
-        <div class="subtle-box rounded-xl p-3 text-xs leading-relaxed" style="color: var(--text-secondary);">
-          <strong style="color: var(--accent-text);">الشرح:</strong> ${escapeHtml(m.explanation)}
+          <svg class="w-5 h-5 shrink-0 chevron-icon ${isOpen ? 'is-open-chevron' : ''}" style="color: ${isCompleted ? '#34d399' : 'var(--text-secondary)'};" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7" />
+          </svg>
+        </button>
+
+        <div class="accordion-drawer ${isOpen ? 'is-open' : ''}">
+          <div class="accordion-inner">
+            <div class="px-4 sm:px-5 pb-5 pt-2 border-t space-y-5" style="border-color: var(--border-color);">
+
+              <div class="subtle-box rounded-xl p-4 space-y-2.5">
+                <div class="text-xs font-bold" style="color: var(--accent-text);">
+                  ${activePlanSection === 'reading' ? 'إرشاد التجميعة والقطعة' : activePlanSection === 'listening' ? 'ملخص مهارة الاستماع' : 'شرح القاعدة'}
+                </div>
+                <p class="text-sm leading-relaxed" style="color: var(--text-secondary);">${escapeHtml(item.note)}</p>
+
+                ${item.exampleSentence ? `
+                  <div class="font-en text-sm p-3 rounded-lg elevated-box">${escapeHtml(item.exampleSentence)}</div>
+                ` : ''}
+
+                ${item.passage ? `
+                  <div class="font-en text-sm leading-relaxed p-3.5 rounded-lg elevated-box">${escapeHtml(item.passage)}</div>
+                ` : ''}
+
+                ${item.transcriptHint ? `
+                  <div class="font-en text-xs leading-relaxed p-3 rounded-lg elevated-box" style="color: var(--text-secondary);">${escapeHtml(item.transcriptHint)}</div>
+                ` : ''}
+              </div>
+
+              ${activePlanSection === 'listening' ? `
+                <div class="subtle-box rounded-xl p-4 space-y-3">
+                  <div class="flex flex-wrap items-center justify-between gap-2">
+                    <span class="text-xs font-bold">${escapeHtml(item.audioLabel || 'ملف الاستماع')}</span>
+                    <span class="text-xs font-semibold ${isListened ? 'text-emerald-300' : ''}" style="${isListened ? '' : 'color: var(--text-muted);'}">
+                      ${isListened ? 'تم الاستماع ✓' : 'استمع للمقطع لتفعيل الاختبار'}
+                    </span>
+                  </div>
+                  <audio
+                    controls
+                    class="w-full h-10"
+                    src="${item.audioSrc || ''}"
+                    onplay="markAudioListened('${item.id}')"
+                    onended="markAudioListened('${item.id}')"
+                  ></audio>
+                  <div class="flex items-center justify-between gap-2">
+                    <span class="text-[11px]" style="color: var(--text-muted);">في حال عدم وجود ملف صوتي مرفق بعد، يمكنك تأكيد الاستماع يدوياً.</span>
+                    <button
+                      type="button"
+                      onclick="markAudioListened('${item.id}')"
+                      class="elevated-box px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer shrink-0"
+                    >
+                      ${isListened ? 'مؤكد ✓' : 'تأكيد الاستماع'}
+                    </button>
+                  </div>
+                </div>
+              ` : ''}
+
+              <div class="subtle-box rounded-xl p-4 space-y-3">
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <div class="text-xs font-bold">مقطع الشرح المرئي</div>
+                    <div class="text-xs" style="color: var(--text-muted);">${escapeHtml(item.videoCaption || item.title)}</div>
+                  </div>
+                  <a
+                    href="${item.videoUrl}"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    class="elevated-box px-3.5 py-2 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 hover:opacity-90"
+                  >
+                    <span>فتح في يوتيوب</span>
+                    <span>↗</span>
+                  </a>
+                </div>
+
+                <div class="rounded-xl overflow-hidden aspect-video elevated-box">
+                  <iframe
+                    class="w-full h-full"
+                    src="https://www.youtube.com/embed/${item.videoId}?rel=0"
+                    title="${escapeHtml(item.title)}"
+                    frameborder="0"
+                    allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+                    referrerpolicy="strict-origin-when-cross-origin"
+                    allowfullscreen
+                  ></iframe>
+                </div>
+              </div>
+
+              <div class="subtle-box rounded-xl p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                <div class="space-y-1">
+                  <div class="text-xs font-bold" style="color: var(--accent-text);">اختبار الدرس</div>
+                  <div class="text-xs" style="color: var(--text-muted);">
+                    ${!hasQuiz
+                      ? 'لا يوجد اختبار مضاف لهذا الدرس.'
+                      : (activePlanSection === 'listening' && !listeningQuizUnlocked
+                        ? `يحتوي على ${qCount} أسئلة — سيُفعّل فور بدء أو إنهاء الاستماع للمقطع الصوتي.`
+                        : `يحتوي على ${qCount} ${qCount === 1 ? 'سؤال' : 'أسئلة'} في صفحة اختبار مستقلة.`)}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  ${hasQuiz && listeningQuizUnlocked ? `onclick="openLessonQuiz('${item.section}', '${item.id}')"` : 'disabled'}
+                  class="accent-btn px-5 py-2.5 rounded-xl text-xs sm:text-sm font-semibold cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed shrink-0"
+                >
+                  ${!hasQuiz ? 'لا يوجد اختبار' : (activePlanSection === 'listening' && !listeningQuizUnlocked ? 'استمع أولاً لبدء الاختبار' : 'بدء الاختبار')}
+                </button>
+              </div>
+
+              <div class="flex items-center justify-end pt-1">
+                <button
+                  type="button"
+                  onclick="toggleLessonComplete('${item.id}')"
+                  style="${completeBtnStyle}"
+                  class="text-xs sm:text-sm px-4 py-2 rounded-xl font-semibold cursor-pointer transition"
+                >
+                  ${isCompleted ? 'مكتمل ✓' : 'تحديد كمكتمل'}
+                </button>
+              </div>
+
+            </div>
+          </div>
         </div>
       </div>
     `;
   }).join('');
+
+  applySectionFade();
 }
 
-function recordMistake(question, chosenIndex) {
-  const sec = ['grammar', 'reading', 'listening'].includes(question.section) ? question.section : 'grammar';
-  const arr = state.mistakes[sec];
-  const existingIdx = arr.findIndex(item => item.prompt === question.prompt);
-
-  const entry = {
-    id: existingIdx > -1 ? arr[existingIdx].id : `err-${sec}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-    section: sec,
-    lessonId: question.lessonId || '',
-    lessonTitle: question.lessonTitle || getSectionNameAr(sec),
-    prompt: question.prompt,
-    options: question.options,
-    answerIndex: question.answerIndex,
-    chosenIndex,
-    explanation: question.explanation,
-    updatedAt: new Date().toISOString()
-  };
-
-  if (existingIdx > -1) {
-    arr[existingIdx] = entry;
+function commitLessonCompleteToggle(lessonId) {
+  const idx = state.completedLessons.indexOf(lessonId);
+  if (idx === -1) {
+    state.completedLessons.push(lessonId);
+    showToast('تم تحديد الدرس كمكتمل وحفظه على حسابك.');
   } else {
-    arr.unshift(entry);
+    state.completedLessons.splice(idx, 1);
+    showToast('تم إلغاء تحديد الإتمام.');
+  }
+  saveState();
+  renderPlanSection();
+  renderDashboard();
+}
+
+function toggleLessonComplete(lessonId) {
+  const alreadyDone = state.completedLessons.includes(lessonId);
+  if (alreadyDone) {
+    commitLessonCompleteToggle(lessonId);
+    return;
+  }
+
+  const lesson = findLessonById(lessonId);
+  const hasQuiz = Boolean(lesson && Array.isArray(lesson.questions) && lesson.questions.length > 0);
+  const quizSolved = state.completedQuizzes.includes(lessonId);
+
+  if (hasQuiz && !quizSolved) {
+    openUnfinishedQuizModal(lessonId);
+    return;
+  }
+
+  commitLessonCompleteToggle(lessonId);
+}
+
+/* =====================================================================
+   قسم اختبارات محاكية
+===================================================================== */
+function renderMocksSection() {
+  ensureExtraViewsExist();
+  const grid = document.getElementById('mockExamsGrid');
+  if (!grid) return;
+
+  const draftMocks = [
+    {
+      title: 'نموذج محاكاة شامل — التصور الأولي',
+      meta: 'مدة مقترحة: 150 دقيقة • قرامر + قراءة + استماع',
+      desc: 'نموذج تجريبي يوضح آلية المحاكاة الكاملة بزمن محدد وتقسيم متوازن للأسئلة (قيد الإنشاء).'
+    },
+    {
+      title: 'محاكاة سريعة للتركيز والسرعة',
+      meta: 'مدة مقترحة: 45 دقيقة • تدريب على إدارة الوقت',
+      desc: 'فكرة اختبار قصير لقياس سرعة الحل قبل الاختبار الفعلي مع حفظ الأخطاء تلقائياً في بنك الأخطاء (قيد الإنشاء).'
+    }
+  ];
+
+  grid.innerHTML = draftMocks.map(mock => `
+    <div class="surface-card rounded-2xl p-5 space-y-3">
+      <div class="flex items-center justify-between gap-2">
+        <span class="text-xs font-bold px-2.5 py-0.5 rounded-full border border-amber-400/30 bg-amber-500/10 text-amber-300">قيد الإنشاء</span>
+        <span class="text-xs" style="color: var(--text-muted);">${escapeHtml(mock.meta)}</span>
+      </div>
+      <div class="font-bold text-base">${escapeHtml(mock.title)}</div>
+      <p class="text-xs leading-relaxed" style="color: var(--text-secondary);">${escapeHtml(mock.desc)}</p>
+      <div class="pt-1">
+        <button
+          type="button"
+          disabled
+          class="elevated-box px-4 py-2 rounded-xl text-xs font-semibold opacity-55 cursor-not-allowed"
+        >
+          قيد الإنشاء
+        </button>
+      </div>
+    </div>
+  `).join('');
+
+  applySectionFade();
+}
+
+/* =====================================================================
+   قسم روابط تهمك
+===================================================================== */
+function isTelegramResourceLink(link) {
+  const url = String(link?.url || '').toLowerCase();
+  const text = `${link?.title || ''} ${link?.subtitle || ''}`.toLowerCase();
+  return (
+    url.includes('t.me') ||
+    url.includes('telegram') ||
+    text.includes('تيليجرام') ||
+    text.includes('تليجرام') ||
+    text.includes('telegram') ||
+    text.includes('@')
+  );
+}
+
+function renderLinksSection() {
+  ensureExtraViewsExist();
+  ensureExtraNavButtonsExist();
+
+  const grid = document.getElementById('importantLinksGrid');
+  if (!grid) return;
+
+  const links = typeof IMPORTANT_LINKS !== 'undefined' && Array.isArray(IMPORTANT_LINKS)
+    ? IMPORTANT_LINKS
+    : [];
+
+  if (links.length) {
+    grid.innerHTML = links.map(link => {
+      const hasTelegramMark = isTelegramResourceLink(link);
+      return `
+        <div class="surface-card rounded-2xl p-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+          <div class="space-y-1.5">
+            <div class="flex flex-wrap items-center gap-2">
+              <span class="font-bold text-base">${escapeHtml(link.title || '')}</span>
+              ${hasTelegramMark ? getTelegramMarkHtml() : ''}
+            </div>
+            <p class="text-xs" style="color: var(--text-muted);">${escapeHtml(link.subtitle || '')}</p>
+          </div>
+          <a
+            href="${link.url || '#'}"
+            target="_blank"
+            rel="noopener noreferrer"
+            class="accent-btn px-4 py-2.5 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 shrink-0"
+          >
+            ${hasTelegramMark ? `${getTelegramIconSvg('w-3.5 h-3.5')}<span>فتح في تيليجرام</span>` : '<span>فتح الرابط</span>'}
+            <span>↗</span>
+          </a>
+        </div>
+      `;
+    }).join('');
+  }
+
+  applySectionFade();
+}
+
+/* =====================================================================
+   تغيير أو حذف صورة الحساب (قائمة عند الضغط + حفظ على الحساب)
+===================================================================== */
+function getEditPencilSvg() {
+  return `
+    <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">
+      <path stroke-linecap="round" stroke-linejoin="round" d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z" />
+    </svg>
+  `;
+}
+
+function injectProfileAvatarStyles() {
+  if (document.getElementById('profileAvatarHoverStyles')) return;
+  const style = document.createElement('style');
+  style.id = 'profileAvatarHoverStyles';
+  style.textContent = `
+    .profile-avatar-trigger {
+      position: relative;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 96px;
+      height: 96px;
+      border-radius: 9999px;
+      overflow: hidden;
+      cursor: pointer;
+      border: 2px solid var(--accent-border, rgba(148, 163, 184, 0.35));
+      background: var(--subtle-bg, rgba(15, 23, 42, 0.7));
+      transition: border-color 0.2s ease, transform 0.15s ease;
+      -webkit-tap-highlight-color: transparent;
+    }
+    .profile-avatar-trigger:active {
+      transform: scale(0.97);
+    }
+    .profile-avatar-trigger img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+      transition: opacity 0.2s ease;
+    }
+    .profile-avatar-overlay {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: rgba(8, 13, 23, 0.50);
+      color: #ffffff;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.2s ease;
+    }
+    .profile-avatar-trigger:hover img,
+    .profile-avatar-trigger:focus-visible img,
+    .profile-avatar-trigger.is-touched img {
+      opacity: 0.45;
+    }
+    .profile-avatar-trigger:hover .profile-avatar-overlay,
+    .profile-avatar-trigger:focus-visible .profile-avatar-overlay,
+    .profile-avatar-trigger.is-touched .profile-avatar-overlay {
+      opacity: 1;
+    }
+    @media (hover: none) {
+      .profile-avatar-overlay {
+        opacity: 0.85;
+        background: rgba(8, 13, 23, 0.28);
+      }
+      .profile-avatar-trigger img {
+        opacity: 0.78;
+      }
+    }
+  `;
+  document.head.appendChild(style);
+}
+
+function syncAllUserAvatarsEverywhere() {
+  const avatarData = state.profile?.avatar || '';
+  const initialChar = ((state.profile?.name || '').trim() || 'م').charAt(0).toUpperCase();
+
+  document.querySelectorAll('[data-user-avatar-img]').forEach(img => {
+    if (avatarData) {
+      img.src = avatarData;
+      img.classList.remove('hidden');
+    } else {
+      img.removeAttribute('src');
+      img.classList.add('hidden');
+    }
+  });
+
+  document.querySelectorAll('[data-user-avatar-fallback]').forEach(el => {
+    el.textContent = initialChar;
+    el.classList.toggle('hidden', Boolean(avatarData));
+  });
+
+  document.querySelectorAll('[data-topbar-user-name]').forEach(el => {
+    const cleanName = (state.profile?.name || '').trim();
+    if (cleanName) {
+      el.textContent = cleanName;
+    }
+  });
+}
+
+function toggleAvatarActionMenu(e) {
+  if (e) {
+    e.preventDefault();
+    e.stopPropagation();
+  }
+  avatarMenuOpen = !avatarMenuOpen;
+  renderProfileAvatarMenuOnly();
+}
+
+function triggerChangeAvatarPicker() {
+  avatarMenuOpen = false;
+  renderProfileAvatarMenuOnly();
+  const input = document.getElementById('profileAvatarUpload');
+  if (input) {
+    input.click();
   }
 }
 
-function resolveMistakeIfCorrect(question) {
-  const sec = ['grammar', 'reading', 'listening'].includes(question.section) ? question.section : 'grammar';
-  const beforeLen = state.mistakes[sec].length;
-  state.mistakes[sec] = state.mistakes[sec].filter(item => item.prompt !== question.prompt);
-  return state.mistakes[sec].length < beforeLen;
-}
-
-function removeMistakeItem(section, id) {
-  state.mistakes[section] = (state.mistakes[section] || []).filter(item => item.id !== id);
-  saveState();
-  renderMistakesView();
-  renderSidebarMeta();
-  showToast('تم حذف السؤال من بنك الأخطاء.');
-}
-
-function openQuizRunner(config) {
-  stopListeningAudio();
-  runnerSession = {
-    mode: config.mode,
-    section: config.section,
-    lessonId: config.lessonId,
-    title: config.title,
-    questions: config.questions,
-    currentIndex: 0,
-    selections: {},
-    submitted: {},
-    finished: false
+function deleteProfileAvatar() {
+  avatarMenuOpen = false;
+  state.profile = {
+    ...(state.profile || {}),
+    avatar: ''
   };
+  saveState();
+  renderProfileSection();
+  showToast('تم حذف صورة الحساب.');
+}
 
+function renderProfileAvatarMenuOnly() {
+  const menu = document.getElementById('profileAvatarActionMenu');
+  if (!menu) return;
+  const dark = isDarkThemeActive();
+  menu.style.backgroundColor = dark ? '#111827' : '#ffffff';
+  menu.style.color = dark ? '#f8fafc' : '#0f172a';
+  menu.style.borderColor = dark ? 'rgba(148, 163, 184, 0.28)' : 'rgba(15, 23, 42, 0.16)';
+  menu.classList.toggle('hidden', !avatarMenuOpen);
+
+  const delBtn = menu.querySelector('[data-delete-avatar-btn]');
+  if (delBtn) {
+    delBtn.classList.toggle('hidden', !Boolean(state.profile?.avatar));
+  }
+}
+
+function handleAvatarFileUpload(event) {
+  const file = event?.target?.files?.[0];
+  if (!file) return;
+
+  if (!file.type.startsWith('image/')) {
+    showToast('اختر ملف صورة صالح (JPG أو PNG أو WebP).');
+    event.target.value = '';
+    return;
+  }
+
+  const maxBytes = 3 * 1024 * 1024;
+  if (file.size > maxBytes) {
+    showToast('حجم الصورة كبير؛ اختر صورة أقل من 3 ميجابايت.');
+    event.target.value = '';
+    return;
+  }
+
+  const reader = new FileReader();
+  reader.onload = () => {
+    const dataUrl = typeof reader.result === 'string' ? reader.result : '';
+    if (!dataUrl) {
+      showToast('تعذر قراءة الصورة.');
+      return;
+    }
+
+    state.profile = {
+      ...(state.profile || {}),
+      avatar: dataUrl
+    };
+    avatarMenuOpen = false;
+    saveState();
+    renderProfileSection();
+    showToast('تم حفظ صورة الحساب.');
+  };
+  reader.onerror = () => {
+    showToast('حدث خطأ أثناء تحميل الصورة.');
+  };
+  reader.readAsDataURL(file);
+  event.target.value = '';
+}
+
+function mountInteractiveProfileAvatar() {
+  injectProfileAvatarStyles();
+  const profileView = document.getElementById('view-profile');
+  if (!profileView) return;
+
+  profileView.querySelectorAll('label[for="profileAvatarUpload"], button[onclick*="resetCustomAvatar"], button[onclick*="pickPresetAvatar"]').forEach(el => {
+    const wrapper = el.closest('.flex.flex-wrap') || el;
+    wrapper.remove();
+  });
+
+  const slot = document.getElementById('profileAvatarInteractiveSlot');
+  if (!slot) return;
+
+  let trigger = slot.querySelector('.profile-avatar-trigger');
+  if (!trigger) {
+    slot.innerHTML = '';
+
+    trigger = document.createElement('button');
+    trigger.type = 'button';
+    trigger.className = 'profile-avatar-trigger';
+    trigger.setAttribute('title', 'خيارات صورة الحساب');
+    trigger.setAttribute('aria-label', 'خيارات صورة الحساب');
+    trigger.addEventListener('click', toggleAvatarActionMenu);
+    trigger.addEventListener('touchstart', () => {
+      trigger.classList.add('is-touched');
+      setTimeout(() => trigger.classList.remove('is-touched'), 900);
+    }, { passive: true });
+
+    const img = document.createElement('img');
+    img.id = 'profileInteractiveAvatarImg';
+    img.alt = 'صورة الحساب';
+    img.className = 'hidden';
+
+    const fallback = document.createElement('span');
+    fallback.id = 'profileInteractiveAvatarFallback';
+    fallback.className = 'text-2xl font-bold';
+    fallback.style.color = 'var(--accent-text)';
+
+    const overlay = document.createElement('span');
+    overlay.className = 'profile-avatar-overlay';
+    overlay.innerHTML = getEditPencilSvg();
+
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.id = 'profileAvatarUpload';
+    input.accept = 'image/*';
+    input.className = 'hidden';
+    input.addEventListener('change', handleAvatarFileUpload);
+
+    const menu = document.createElement('div');
+    menu.id = 'profileAvatarActionMenu';
+    menu.className = 'hidden absolute top-full mt-2 right-0 z-30 w-44 rounded-xl p-1.5 border shadow-xl space-y-1';
+    menu.innerHTML = `
+      <button
+        type="button"
+        onclick="triggerChangeAvatarPicker()"
+        class="w-full text-right px-3 py-2 rounded-lg text-xs font-semibold cursor-pointer hover:opacity-90 transition flex items-center justify-between"
+      >
+        <span>تغيير الصورة</span>
+        <span>✎</span>
+      </button>
+      <button
+        type="button"
+        data-delete-avatar-btn
+        onclick="deleteProfileAvatar()"
+        class="w-full text-right px-3 py-2 rounded-lg text-xs font-semibold text-rose-400 cursor-pointer hover:bg-rose-500/10 transition flex items-center justify-between"
+      >
+        <span>حذف الصورة</span>
+        <span>✕</span>
+      </button>
+    `;
+
+    trigger.appendChild(img);
+    trigger.appendChild(fallback);
+    trigger.appendChild(overlay);
+
+    slot.appendChild(trigger);
+    slot.appendChild(input);
+    slot.appendChild(menu);
+  }
+
+  const avatarData = state.profile?.avatar || '';
+  const initialChar = ((state.profile?.name || '').trim() || 'م').charAt(0).toUpperCase();
+  const imgEl = trigger.querySelector('#profileInteractiveAvatarImg');
+  const fallbackEl = trigger.querySelector('#profileInteractiveAvatarFallback');
+
+  if (avatarData) {
+    if (imgEl) {
+      imgEl.src = avatarData;
+      imgEl.classList.remove('hidden');
+    }
+    if (fallbackEl) fallbackEl.classList.add('hidden');
+  } else {
+    if (imgEl) {
+      imgEl.removeAttribute('src');
+      imgEl.classList.add('hidden');
+    }
+    if (fallbackEl) {
+      fallbackEl.textContent = initialChar;
+      fallbackEl.classList.remove('hidden');
+    }
+  }
+
+  renderProfileAvatarMenuOnly();
+  syncAllUserAvatarsEverywhere();
+}
+
+/* =====================================================================
+   الصفحة الشخصية
+===================================================================== */
+function renderProfileSection() {
+  mountInteractiveProfileAvatar();
+
+  const nameEl = document.getElementById('profileDisplayName');
+  const accBadgeEl = document.getElementById('profileAccountTypeBadge');
+  const lessonsEl = document.getElementById('profileCompletedLessonsCount');
+  const quizzesEl = document.getElementById('profileCompletedQuizzesCount');
+  const mistakesEl = document.getElementById('profileMistakesCount');
+
+  if (nameEl) nameEl.textContent = (state.profile?.name || '').trim() || 'بطل ستيب';
+  if (accBadgeEl) {
+    accBadgeEl.textContent = currentUser ? (currentUser.email || 'حساب متصل') : 'وضع الزائر';
+  }
+  if (lessonsEl) lessonsEl.textContent = state.completedLessons.length;
+  if (quizzesEl) quizzesEl.textContent = state.completedQuizzes.length;
+  if (mistakesEl) {
+    mistakesEl.textContent =
+      (state.mistakes.grammar?.length || 0) +
+      (state.mistakes.reading?.length || 0) +
+      (state.mistakes.listening?.length || 0);
+  }
+
+  const pName = document.getElementById('profileNameInput');
+  const pDate = document.getElementById('profileExamDateInput');
+  const pPlan = document.getElementById('profilePlanSelect');
+
+  if (pName && document.activeElement !== pName) pName.value = state.profile.name || '';
+  if (pDate && document.activeElement !== pDate) pDate.value = state.profile.examDate || '';
+  if (pPlan && document.activeElement !== pPlan) pPlan.value = state.profile.plan || 'month';
+}
+
+/* =====================================================================
+   صفحة الاختبار المستقلة + نافذة التقرير بعد الكويز
+===================================================================== */
+function openLessonQuiz(section, lessonId) {
+  const units = getSafeUnits();
+  const pool = section === 'quick' ? getQuickFoundationLessons() : (units[section] || []);
+  const lesson = pool.find(u => u.id === lessonId);
+  if (!lesson || !Array.isArray(lesson.questions) || !lesson.questions.length) {
+    showToast('لا توجد أسئلة مضافة لهذا الدرس بعد.');
+    return;
+  }
+  startRunner({
+    mode: 'lesson',
+    section,
+    sectionLabel: lesson.sectionLabel,
+    title: `اختبار: ${lesson.title}`,
+    lessonId: lesson.id,
+    questions: lesson.questions
+  });
+}
+
+function launchMistakeSectionQuiz() {
+  const list = state.mistakes[activeMistakeTab] || [];
+  if (!list.length) {
+    showToast('لا توجد أخطاء مسجلة في هذا القسم حالياً.');
+    return;
+  }
+  const labels = {
+    grammar: 'بنك أخطاء القرامر',
+    reading: 'بنك أخطاء الريدنق',
+    listening: 'بنك أخطاء الاستماع'
+  };
+  startRunner({
+    mode: 'mistake_drill',
+    section: activeMistakeTab,
+    sectionLabel: labels[activeMistakeTab],
+    title: `تدريب مكثف — ${labels[activeMistakeTab]}`,
+    lessonId: null,
+    questions: list
+  });
+}
+
+function startRunner(sessionConfig) {
+  runnerSession = {
+    ...sessionConfig,
+    currentIndex: 0,
+    answers: {}
+  };
   runnerElapsedSeconds = 0;
-  clearInterval(runnerTimerInterval);
-  runnerTimerInterval = setInterval(() => {
-    runnerElapsedSeconds++;
-    updateRunnerTimerLabel();
-  }, 1000);
 
-  document.getElementById('quizRunnerModal').classList.remove('hidden');
-  updateRunnerTimerLabel();
-  renderRunnerQuestion();
+  const modal = document.getElementById('quizRunnerModal');
+  if (modal) modal.classList.remove('hidden');
+  renderRunner();
+  startRunnerTimer();
+}
+
+function finishRunnerWithReport() {
+  stopRunnerTimer();
+  const snapshotSession = runnerSession
+    ? {
+        ...runnerSession,
+        answers: { ...(runnerSession.answers || {}) }
+      }
+    : null;
+  const finalSeconds = runnerElapsedSeconds;
+
+  runnerSession = null;
+  const modal = document.getElementById('quizRunnerModal');
+  if (modal) modal.classList.add('hidden');
+
+  if (snapshotSession) {
+    openQuizReportModal(snapshotSession, finalSeconds);
+  } else {
+    renderAll();
+  }
 }
 
 function closeQuizRunner() {
-  clearInterval(runnerTimerInterval);
-  stopListeningAudio();
+  stopRunnerTimer();
   runnerSession = null;
-  pendingCompleteLessonId = null;
-  document.getElementById('quizRunnerModal').classList.add('hidden');
-  renderAllViews();
+  const modal = document.getElementById('quizRunnerModal');
+  if (modal) modal.classList.add('hidden');
+  renderAll();
 }
 
-function updateRunnerTimerLabel() {
+function startRunnerTimer() {
+  stopRunnerTimer();
+  updateTimerText();
+  runnerTimerInterval = setInterval(() => {
+    runnerElapsedSeconds += 1;
+    updateTimerText();
+  }, 1000);
+}
+
+function stopRunnerTimer() {
+  if (runnerTimerInterval) {
+    clearInterval(runnerTimerInterval);
+    runnerTimerInterval = null;
+  }
+}
+
+function updateTimerText() {
   const mins = String(Math.floor(runnerElapsedSeconds / 60)).padStart(2, '0');
   const secs = String(runnerElapsedSeconds % 60).padStart(2, '0');
   const el = document.getElementById('runnerTimer');
   if (el) el.textContent = `${mins}:${secs}`;
 }
 
-function renderRunnerQuestion() {
+function renderRunner() {
   if (!runnerSession) return;
-
-  if (runnerSession.finished) {
-    renderRunnerSummary();
-    return;
-  }
-
   const q = runnerSession.questions[runnerSession.currentIndex];
-  const total = runnerSession.questions.length;
-  const idx = runnerSession.currentIndex;
-  const chosen = runnerSession.selections[idx];
-  const isSubmitted = Boolean(runnerSession.submitted[idx]);
+  if (!q) return;
 
-  document.getElementById('runnerSectionBadge').textContent =
-    runnerSession.mode === 'mistakes'
-      ? `أخطاء ${getSectionNameAr(runnerSession.section)}`
-      : getSectionNameAr(q.section);
-  document.getElementById('runnerProgressLabel').textContent = `السؤال ${idx + 1} من ${total}`;
-  document.getElementById('runnerTitle').textContent = runnerSession.title;
+  const secBadge = document.getElementById('runnerSectionBadge');
+  const titleEl = document.getElementById('runnerTitle');
+  const progEl = document.getElementById('runnerProgressLabel');
+  if (secBadge) secBadge.textContent = runnerSession.sectionLabel;
+  if (titleEl) titleEl.textContent = runnerSession.title;
+  if (progEl) progEl.textContent = `سؤال ${runnerSession.currentIndex + 1} من ${runnerSession.questions.length}`;
 
-  const markBtn = document.getElementById('runnerMarkLessonBtn');
-  if (runnerSession.lessonId) {
-    markBtn.classList.remove('hidden');
-    const alreadyDone = state.completedLessons.includes(runnerSession.lessonId);
-    markBtn.textContent = alreadyDone ? 'الدرس مكتمل ✓' : 'تحديد الدرس كمكتمل';
-  } else {
-    markBtn.classList.add('hidden');
-  }
-
-  document.getElementById('runnerPrevBtn').disabled = idx === 0;
-  document.getElementById('runnerPrevBtn').classList.toggle('opacity-40', idx === 0);
-
-  const nextBtn = document.getElementById('runnerNextBtn');
-  nextBtn.textContent = idx === total - 1 ? 'إنهاء الاختبار وعرض النتيجة' : 'السؤال التالي';
+  const chosenIdx = runnerSession.answers[q.id];
+  const hasAnswered = typeof chosenIdx === 'number';
+  const isCorrect = hasAnswered && chosenIdx === q.correctIndex;
 
   const body = document.getElementById('runnerBody');
-  body.innerHTML = `
-    <div class="space-y-2">
-      <div class="text-xs font-medium" style="color: var(--text-muted);">${escapeHtml(q.lessonTitle || '')}</div>
-      <h3 class="text-base sm:text-lg font-bold leading-relaxed text-left" dir="ltr">${idx + 1}. ${escapeHtml(q.prompt)}</h3>
-    </div>
+  if (body) {
+    body.innerHTML = `
+      <p class="font-en text-base sm:text-xl font-semibold leading-relaxed">${escapeHtml(q.prompt)}</p>
 
-    <div class="space-y-2.5">
-      ${(q.options || []).map((opt, oIdx) => {
-        let stateClass = 'subtle-box hover:opacity-95';
-        if (isSubmitted) {
-          if (oIdx === q.answerIndex) {
-            stateClass = 'bg-emerald-500/15 border border-emerald-500 text-emerald-500 font-semibold';
-          } else if (oIdx === chosen && oIdx !== q.answerIndex) {
-            stateClass = 'bg-rose-500/15 border border-rose-500 text-rose-500 font-semibold';
-          } else {
-            stateClass = 'subtle-box opacity-60';
+      <div class="space-y-3">
+        ${q.options.map((opt, idx) => {
+          let cls = 'subtle-box hover:opacity-95 cursor-pointer';
+          if (hasAnswered) {
+            if (idx === q.correctIndex) {
+              cls = 'border border-emerald-400/50 bg-emerald-500/15 text-emerald-200 font-semibold';
+            } else if (idx === chosenIdx && idx !== q.correctIndex) {
+              cls = 'border border-rose-500/50 bg-rose-500/15 text-rose-200';
+            } else {
+              cls = 'subtle-box opacity-60';
+            }
           }
-        } else if (chosen === oIdx) {
-          stateClass = 'accent-soft font-semibold';
-        }
-
-        return `
-          <button
-            type="button"
-            onclick="selectRunnerOption(${oIdx})"
-            class="w-full p-3.5 rounded-xl text-left text-sm flex items-center justify-between gap-3 cursor-pointer transition ${stateClass}"
-            dir="ltr"
-          >
-            <span>${escapeHtml(opt)}</span>
-            <span class="text-xs font-mono opacity-75">${['A', 'B', 'C', 'D'][oIdx] || ''}</span>
-          </button>
-        `;
-      }).join('')}
-    </div>
-
-    <div class="flex flex-wrap items-center gap-3 pt-1">
-      <button
-        type="button"
-        onclick="submitCurrentRunnerAnswer()"
-        class="accent-btn px-4 py-2 rounded-xl text-xs font-semibold cursor-pointer"
-      >
-        ${isSubmitted ? 'تم التحقق من الإجابة' : 'تحقق من الإجابة'}
-      </button>
-      ${!isSubmitted ? `<span class="text-xs" style="color: var(--text-muted);">اختر إجابة ثم اضغط تحقق، أو انتقل للسؤال التالي وسيتم تصحيحه تلقائياً.</span>` : ''}
-    </div>
-
-    ${isSubmitted ? `
-      <div class="rounded-xl p-4 space-y-1.5 ${chosen === q.answerIndex ? 'bg-emerald-500/10 border border-emerald-500/30' : 'bg-rose-500/10 border border-rose-500/30'}">
-        <div class="text-xs font-bold ${chosen === q.answerIndex ? 'text-emerald-500' : 'text-rose-500'}">
-          ${chosen === q.answerIndex ? 'إجابة صحيحة' : 'إجابة غير صحيحة — تم حفظ السؤال في بنك أخطاء القسم'}
-        </div>
-        <p class="text-xs sm:text-sm leading-relaxed" style="color: var(--text-secondary);">${escapeHtml(q.explanation)}</p>
+          return `
+            <button
+              type="button"
+              ${hasAnswered ? 'disabled' : `onclick="runnerPickOption(${idx})"`}
+              class="w-full text-left font-en text-sm sm:text-base p-4 rounded-xl transition ${cls}"
+            >
+              <span class="font-bold mr-2.5">${String.fromCharCode(65 + idx)}.</span>
+              <span>${escapeHtml(opt)}</span>
+            </button>
+          `;
+        }).join('')}
       </div>
-    ` : ''}
-  `;
-}
 
-function selectRunnerOption(optionIndex) {
-  if (!runnerSession || runnerSession.finished) return;
-  const idx = runnerSession.currentIndex;
-  if (runnerSession.submitted[idx]) return;
-  runnerSession.selections[idx] = optionIndex;
-  renderRunnerQuestion();
-}
-
-function submitCurrentRunnerAnswer() {
-  if (!runnerSession || runnerSession.finished) return true;
-  const idx = runnerSession.currentIndex;
-  const chosen = runnerSession.selections[idx];
-
-  if (typeof chosen !== 'number') {
-    showToast('اختر إجابة أولاً قبل التحقق.');
-    return false;
+      ${hasAnswered ? `
+        <div class="rounded-xl p-4 text-sm leading-relaxed ${isCorrect ? 'border border-emerald-400/35 bg-emerald-500/10 text-emerald-200' : 'border border-amber-400/35 bg-amber-500/10 text-amber-200'}">
+          <div class="font-bold mb-1">
+            ${isCorrect
+              ? (runnerSession.mode === 'mistake_drill' ? 'إجابة صحيحة — تمت إزالة السؤال من بنك الأخطاء' : 'إجابة صحيحة')
+              : 'إجابة غير صحيحة — تم حفظ السؤال في بنك الأخطاء للقسم'}
+          </div>
+          <div>${escapeHtml(q.explanation)}</div>
+        </div>
+      ` : ''}
+    `;
   }
 
-  if (!runnerSession.submitted[idx]) {
-    runnerSession.submitted[idx] = true;
-    const q = runnerSession.questions[idx];
-    if (chosen !== q.answerIndex) {
-      recordMistake(q, chosen);
-    } else if (runnerSession.mode === 'mistakes') {
-      resolveMistakeIfCorrect(q);
+  const prevBtn = document.getElementById('runnerPrevBtn');
+  const nextBtn = document.getElementById('runnerNextBtn');
+  if (prevBtn) prevBtn.disabled = runnerSession.currentIndex === 0;
+  if (nextBtn) {
+    nextBtn.textContent =
+      runnerSession.currentIndex + 1 < runnerSession.questions.length ? 'السؤال التالي' : 'إنهاء الاختبار';
+  }
+
+  const markBtn = document.getElementById('runnerMarkLessonBtn');
+  if (markBtn) {
+    if (runnerSession.mode === 'lesson' && runnerSession.lessonId) {
+      markBtn.classList.remove('hidden');
+      const alreadyDone = state.completedLessons.includes(runnerSession.lessonId);
+      markBtn.textContent = alreadyDone ? 'الدرس مكتمل ✓' : 'تحديد كمكتمل';
+    } else {
+      markBtn.classList.add('hidden');
     }
-    saveState();
+  }
+}
+
+function runnerPickOption(chosenIdx) {
+  if (!runnerSession) return;
+  const q = runnerSession.questions[runnerSession.currentIndex];
+  runnerSession.answers[q.id] = chosenIdx;
+  const isCorrect = chosenIdx === q.correctIndex;
+  const sec = runnerSession.section;
+
+  if (isCorrect) {
+    if (runnerSession.mode === 'mistake_drill') {
+      state.mistakes[sec] = state.mistakes[sec].filter(m => m.id !== q.id);
+    }
+    if (runnerSession.mode === 'lesson' && runnerSession.lessonId && !state.completedQuizzes.includes(runnerSession.lessonId)) {
+      state.completedQuizzes.push(runnerSession.lessonId);
+    }
+  } else {
+    addMistakeToSection(sec, q, runnerSession.title);
   }
 
-  renderRunnerQuestion();
-  return true;
+  saveState();
+  renderRunner();
 }
 
 function runnerPrevQuestion() {
-  if (!runnerSession || runnerSession.finished) return;
-  if (runnerSession.currentIndex > 0) {
-    runnerSession.currentIndex--;
-    renderRunnerQuestion();
-  }
+  if (!runnerSession || runnerSession.currentIndex === 0) return;
+  runnerSession.currentIndex -= 1;
+  renderRunner();
 }
 
 function runnerNextQuestion() {
   if (!runnerSession) return;
-  if (runnerSession.finished) {
-    closeQuizRunner();
-    return;
-  }
-
-  const idx = runnerSession.currentIndex;
-  const chosen = runnerSession.selections[idx];
-
-  if (typeof chosen === 'number' && !runnerSession.submitted[idx]) {
-    const q = runnerSession.questions[idx];
-    runnerSession.submitted[idx] = true;
-    if (chosen !== q.answerIndex) {
-      recordMistake(q, chosen);
-    } else if (runnerSession.mode === 'mistakes') {
-      resolveMistakeIfCorrect(q);
-    }
-    saveState();
-  }
-
-  if (idx < runnerSession.questions.length - 1) {
-    runnerSession.currentIndex++;
-    renderRunnerQuestion();
+  if (runnerSession.currentIndex + 1 < runnerSession.questions.length) {
+    runnerSession.currentIndex += 1;
+    renderRunner();
   } else {
-    finishRunnerSession();
+    finishRunnerWithReport();
   }
 }
 
 function runnerToggleCurrentLessonComplete() {
   if (!runnerSession || !runnerSession.lessonId) return;
-  toggleLessonCompleted(runnerSession.lessonId);
-  renderRunnerQuestion();
+  toggleLessonComplete(runnerSession.lessonId);
+  renderRunner();
 }
 
-function finishRunnerSession() {
-  if (!runnerSession) return;
-  runnerSession.finished = true;
+/* =====================================================================
+   بنك الأخطاء
+===================================================================== */
+function addMistakeToSection(section, questionObj, sourceTitle) {
+  const bucket = state.mistakes[section] || [];
+  if (!bucket.some(item => item.id === questionObj.id)) {
+    bucket.unshift({
+      id: questionObj.id,
+      section,
+      source: sourceTitle || section,
+      prompt: questionObj.prompt,
+      options: questionObj.options,
+      correctIndex: questionObj.correctIndex,
+      explanation: questionObj.explanation
+    });
+    state.mistakes[section] = bucket;
+  }
+}
 
-  let correctCount = 0;
-  runnerSession.questions.forEach((q, idx) => {
-    const chosen = runnerSession.selections[idx];
-    if (typeof chosen === 'number' && !runnerSession.submitted[idx]) {
-      runnerSession.submitted[idx] = true;
-      if (chosen !== q.answerIndex) {
-        recordMistake(q, chosen);
-      } else if (runnerSession.mode === 'mistakes') {
-        resolveMistakeIfCorrect(q);
-      }
-    }
-    if (chosen === q.answerIndex) {
-      correctCount++;
-    }
+function deleteMistakeItem(section, mistakeId) {
+  state.mistakes[section] = (state.mistakes[section] || []).filter(m => m.id !== mistakeId);
+  saveState();
+  renderMistakesSection();
+  showToast('تمت إزالة السؤال من القسم.');
+}
+
+function switchMistakeTab(tab) {
+  activeMistakeTab = tab;
+  renderMistakesSection();
+  resetScrollToTop();
+}
+
+function renderMistakesSection() {
+  const gCount = state.mistakes.grammar.length;
+  const rCount = state.mistakes.reading.length;
+  const lCount = state.mistakes.listening.length;
+  const total = gCount + rCount + lCount;
+
+  const totalEl = document.getElementById('sidebarMistakesTotal');
+  const gEl = document.getElementById('count-mistake-grammar');
+  const rEl = document.getElementById('count-mistake-reading');
+  const lEl = document.getElementById('count-mistake-listening');
+  if (totalEl) totalEl.textContent = total;
+  if (gEl) gEl.textContent = gCount;
+  if (rEl) rEl.textContent = rCount;
+  if (lEl) lEl.textContent = lCount;
+
+  document.querySelectorAll('.mistake-tab-btn').forEach(btn => {
+    const active = btn.dataset.mistakeTab === activeMistakeTab;
+    btn.className = `mistake-tab-btn py-2.5 px-3.5 rounded-xl text-xs sm:text-sm font-semibold cursor-pointer transition flex items-center justify-center gap-2 ${active ? 'accent-btn' : 'subtle-box'}`;
   });
 
-  if (runnerSession.mode === 'lesson' && runnerSession.lessonId) {
-    if (!state.completedQuizzes.includes(runnerSession.lessonId)) {
-      state.completedQuizzes.push(runnerSession.lessonId);
+  const currentItems = state.mistakes[activeMistakeTab] || [];
+  const container = document.getElementById('mistakeSectionItems');
+  if (!container) return;
+
+  if (!currentItems.length) {
+    const sectionArabic = { grammar: 'القرامر', reading: 'الريدنق', listening: 'الاستماع' }[activeMistakeTab];
+    container.innerHTML = `
+      <div class="surface-card rounded-2xl p-8 text-center space-y-1.5">
+        <div class="text-base font-bold">لا توجد أخطاء مسجلة في قسم ${sectionArabic}</div>
+        <p class="text-xs" style="color: var(--text-muted);">أي سؤال تخطئ فيه في اختبارات ${sectionArabic} سيُحفظ هنا لوحده.</p>
+      </div>
+    `;
+    applySectionFade();
+    return;
+  }
+
+  container.innerHTML = currentItems.map(item => `
+    <div class="surface-card rounded-2xl p-5 space-y-3">
+      <div class="flex items-center justify-between gap-2">
+        <span class="text-xs" style="color: var(--text-muted);">${escapeHtml(item.source)}</span>
+        <button
+          type="button"
+          onclick="deleteMistakeItem('${activeMistakeTab}', '${item.id}')"
+          class="elevated-box px-3 py-1 rounded-lg text-xs font-medium cursor-pointer hover:opacity-85"
+        >
+          إزالة
+        </button>
+      </div>
+      <p class="font-en text-sm sm:text-base font-semibold">${escapeHtml(item.prompt)}</p>
+      <div class="font-en text-xs p-3 rounded-xl subtle-box">
+        <strong>Correct:</strong> ${escapeHtml(item.options[item.correctIndex])}
+      </div>
+      <p class="text-xs sm:text-sm leading-relaxed" style="color: var(--text-secondary);">${escapeHtml(item.explanation)}</p>
+    </div>
+  `).join('');
+
+  applySectionFade();
+}
+
+/* =====================================================================
+   الإعدادات
+===================================================================== */
+function renderColorPresets() {
+  const container = document.getElementById('colorPresets');
+  if (!container) return;
+  const presets = typeof COLOR_PRESETS !== 'undefined' && Array.isArray(COLOR_PRESETS) ? COLOR_PRESETS : [];
+  container.innerHTML = presets.map(p => {
+    const colorVal = p.hex || p.accent;
+    return `
+      <button
+        type="button"
+        onclick="setAccentColor('${colorVal}')"
+        class="flex items-center gap-2 px-3 py-1.5 rounded-xl text-xs font-medium subtle-box cursor-pointer"
+      >
+        <span class="w-3 h-3 rounded-full" style="background-color: ${colorVal};"></span>
+        <span>${p.name}</span>
+      </button>
+    `;
+  }).join('');
+}
+
+function stylePlanSelectAndOptions(selectEl, dark) {
+  if (!selectEl) return;
+  const selectBg = dark ? '#0f172a' : '#f8fafc';
+  const selectColor = dark ? '#e2e8f0' : '#0f172a';
+  const selectBorder = dark ? 'rgba(148, 163, 184, 0.22)' : 'rgba(15, 23, 42, 0.16)';
+
+  selectEl.style.backgroundColor = selectBg;
+  selectEl.style.backgroundImage = 'none';
+  selectEl.style.color = selectColor;
+  selectEl.style.borderColor = selectBorder;
+
+  Array.from(selectEl.options).forEach(opt => {
+    opt.style.backgroundColor = selectBg;
+    opt.style.color = selectColor;
+  });
+}
+
+function renderSettingsUI() {
+  const darkBtn = document.getElementById('modeDarkBtn');
+  const lightBtn = document.getElementById('modeLightBtn');
+  const dark = isDarkThemeActive();
+
+  if (darkBtn && lightBtn) {
+    const isDarkSelected = state.appearance.mode === 'dark';
+    const isLightSelected = state.appearance.mode === 'light';
+
+    darkBtn.className = `py-3 px-4 rounded-xl text-sm font-semibold cursor-pointer transition ${isDarkSelected ? 'accent-btn' : 'subtle-box'}`;
+    lightBtn.className = `py-3 px-4 rounded-xl text-sm font-semibold cursor-pointer transition ${isLightSelected ? 'accent-btn' : 'subtle-box'}`;
+
+    const activeTextColor = getComputedStyle(document.documentElement).getPropertyValue('--on-accent').trim() || '#f1f5f9';
+    const inactiveBg = dark ? '#111827' : '#f1f5f9';
+    const inactiveColor = dark ? '#e2e8f0' : '#0f172a';
+    const inactiveBorder = dark ? 'rgba(148, 163, 184, 0.22)' : 'rgba(15, 23, 42, 0.14)';
+
+    if (isDarkSelected) {
+      darkBtn.style.background = 'var(--accent)';
+      darkBtn.style.color = activeTextColor;
+      darkBtn.style.borderColor = 'transparent';
+    } else {
+      darkBtn.style.background = inactiveBg;
+      darkBtn.style.color = inactiveColor;
+      darkBtn.style.borderColor = inactiveBorder;
+    }
+
+    if (isLightSelected) {
+      lightBtn.style.background = 'var(--accent)';
+      lightBtn.style.color = activeTextColor;
+      lightBtn.style.borderColor = 'transparent';
+    } else {
+      lightBtn.style.background = inactiveBg;
+      lightBtn.style.color = inactiveColor;
+      lightBtn.style.borderColor = inactiveBorder;
     }
   }
 
-  saveState();
-  renderRunnerSummary(correctCount);
-}
+  const picker = document.getElementById('customColorPicker');
+  const hexLabel = document.getElementById('currentHexLabel');
+  if (picker && picker.value.toLowerCase() !== state.appearance.accent.toLowerCase()) {
+    picker.value = state.appearance.accent;
+  }
+  if (hexLabel) hexLabel.textContent = state.appearance.accent;
 
-function renderRunnerSummary(explicitCorrectCount) {
-  const total = runnerSession.questions.length;
-  let correct = typeof explicitCorrectCount === 'number' ? explicitCorrectCount : 0;
-  if (typeof explicitCorrectCount !== 'number') {
-    runnerSession.questions.forEach((q, idx) => {
-      if (runnerSession.selections[idx] === q.answerIndex) correct++;
-    });
+  const sName = document.getElementById('settingsNameInput');
+  const sDate = document.getElementById('settingsDateInput');
+  const sPlan = document.getElementById('settingsPlanSelect');
+  if (sName && document.activeElement !== sName) sName.value = state.profile.name || '';
+  if (sDate && document.activeElement !== sDate) sDate.value = state.profile.examDate || '';
+  if (sPlan) {
+    if (!sPlan.querySelector('option[value="quick"]')) {
+      const opt = document.createElement('option');
+      opt.value = 'quick';
+      opt.textContent = 'التأسيس المستعجل';
+      sPlan.appendChild(opt);
+    }
+    if (document.activeElement !== sPlan) {
+      sPlan.value = state.profile.plan || 'month';
+    }
+    stylePlanSelectAndOptions(sPlan, dark);
   }
 
-  const percent = total ? Math.round((correct / total) * 100) : 0;
-  const canMarkLesson = runnerSession.lessonId && !state.completedLessons.includes(runnerSession.lessonId);
+  const codeDisplay = document.getElementById('resetVerificationCodeDisplay');
+  if (codeDisplay) codeDisplay.textContent = currentResetCode;
 
-  document.getElementById('runnerProgressLabel').textContent = 'النتيجة النهائية';
-  document.getElementById('runnerNextBtn').textContent = 'العودة للمنصة';
-
-  document.getElementById('runnerBody').innerHTML = `
-    <div class="text-center space-y-3 py-4">
-      <span class="accent-badge text-xs font-semibold px-3 py-1 rounded-full">اكتمل الاختبار</span>
-      <h3 class="text-2xl font-bold">نتيجتك: ${correct} من ${total} (${percent}%)</h3>
-      <p class="text-xs sm:text-sm max-w-md mx-auto leading-relaxed" style="color: var(--text-secondary);">
-        تم حفظ تقدمك وتحديث بنك الأخطاء الخاص بالقسم تلقائياً.
-      </p>
-    </div>
-
-    ${canMarkLesson ? `
-      <div class="subtle-box rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-        <div>
-          <div class="font-bold text-sm">هل أتممت مذاكرة هذا الدرس؟</div>
-          <div class="text-xs" style="color: var(--text-secondary);">يمكنك تحديد الدرس كمكتمل الآن ليُحسب ضمن نسبة تقدمك.</div>
-        </div>
-        <button
-          type="button"
-          onclick="completePendingLessonFromSummary()"
-          class="accent-btn px-4 py-2.5 rounded-xl text-xs font-semibold cursor-pointer shrink-0"
-        >
-          تحديد الدرس كمكتمل
-        </button>
-      </div>
-    ` : ''}
-
-    <div class="space-y-3 pt-2">
-      <div class="text-xs font-bold" style="color: var(--text-secondary);">مراجعة الأسئلة</div>
-      ${runnerSession.questions.map((q, idx) => {
-        const chosen = runnerSession.selections[idx];
-        const isRight = chosen === q.answerIndex;
-        return `
-          <div class="subtle-box rounded-xl p-4 space-y-1.5">
-            <div class="flex items-center justify-between gap-2">
-              <span class="text-xs font-bold ${isRight ? 'text-emerald-500' : 'text-rose-500'}">
-                ${isRight ? 'صحيح' : 'خطأ'}
-              </span>
-              <span class="text-[11px]" style="color: var(--text-muted);">سؤال ${idx + 1}</span>
-            </div>
-            <div class="text-sm font-semibold text-left" dir="ltr">${escapeHtml(q.prompt)}</div>
-            <div class="text-xs text-emerald-500 text-left" dir="ltr">الإجابة الصحيحة: ${escapeHtml(q.options[q.answerIndex])}</div>
-            <div class="text-xs" style="color: var(--text-secondary);">${escapeHtml(q.explanation)}</div>
-          </div>
-        `;
-      }).join('')}
-    </div>
-  `;
-}
-
-function completePendingLessonFromSummary() {
-  const targetId = pendingCompleteLessonId || runnerSession?.lessonId;
-  if (!targetId) return;
-  if (!state.completedLessons.includes(targetId)) {
-    state.completedLessons.push(targetId);
-    saveState();
-    showToast('تم تحديد الدرس كمكتمل.');
-  }
-  renderRunnerSummary();
-}
-
-function renderProfileView() {
-  const name = state.profile.name || 'بطل ستيب';
-  const prog = calculateOverallProgress();
-  const profileNameEl = document.getElementById('profileDisplayName');
-  const profileBadgeEl = document.getElementById('profileAccountTypeBadge');
-  const lessonsEl = document.getElementById('profileCompletedLessonsCount');
-  const quizzesEl = document.getElementById('profileCompletedQuizzesCount');
-  const mistakesEl = document.getElementById('profileMistakesCount');
-  const nameInput = document.getElementById('profileNameInput');
-  const dateInput = document.getElementById('profileExamDateInput');
-  const planSelect = document.getElementById('profilePlanSelect');
-
-  if (profileNameEl) profileNameEl.textContent = name;
-  if (profileBadgeEl) {
-    profileBadgeEl.textContent = currentUser && !isSigningOut ? (currentUser.email || 'حساب متصل') : 'وضع الزائر';
-  }
-  if (lessonsEl) lessonsEl.textContent = `${prog.completedLessonsCount} / ${prog.totalLessons}`;
-  if (quizzesEl) quizzesEl.textContent = `${prog.completedQuizzesCount} / ${prog.totalLessons}`;
-  if (mistakesEl) mistakesEl.textContent = getTotalMistakesCount();
-
-  if (nameInput && document.activeElement !== nameInput) {
-    nameInput.value = state.profile.name || '';
-  }
-  if (dateInput && document.activeElement !== dateInput) {
-    dateInput.value = state.profile.examDate || '';
-  }
-  if (planSelect && document.activeElement !== planSelect) {
-    planSelect.value = state.profile.plan || 'month';
-  }
-
-  renderUserAvatars();
-}
-
-function renderSettingsProfileForm() {
-  const nameEl = document.getElementById('settingsNameInput');
-  const dateEl = document.getElementById('settingsDateInput');
-  const planEl = document.getElementById('settingsPlanSelect');
-  if (nameEl) nameEl.value = state.profile.name || '';
-  if (dateEl) dateEl.value = state.profile.examDate || '';
-  if (planEl) planEl.value = state.profile.plan || 'month';
-}
-
-function encodeTransferCode(obj) {
-  const jsonStr = JSON.stringify(obj);
-  const bytes = new TextEncoder().encode(jsonStr);
-  let bin = '';
-  bytes.forEach(b => { bin += String.fromCharCode(b); });
-  return 'STEP1.' + btoa(bin);
-}
-
-function decodeTransferCode(codeStr) {
-  const clean = (codeStr || '').trim();
-  if (!clean) throw new Error('EMPTY');
-  const rawBase64 = clean.startsWith('STEP1.') ? clean.slice(6) : clean;
-  const bin = atob(rawBase64);
-  const bytes = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-  const jsonStr = new TextDecoder().decode(bytes);
-  return JSON.parse(jsonStr);
+  syncUnfinishedQuizModalTheme();
 }
 
 function generateTransferCode() {
-  const payload = {
-    v: 1,
-    exportedAt: new Date().toISOString(),
-    state
-  };
-  const code = encodeTransferCode(payload);
-  const box = document.getElementById('exportTransferCodeBox');
-  box.value = code;
-  box.select();
-  showToast('تم توليد كود التقدم بنجاح.');
+  try {
+    const payload = JSON.stringify({ v: 2, state });
+    const bytes = new TextEncoder().encode(payload);
+    let bin = '';
+    bytes.forEach(b => { bin += String.fromCharCode(b); });
+    const encoded = 'STEP2:' + btoa(bin);
+    const box = document.getElementById('exportTransferCodeBox');
+    if (box) box.value = encoded;
+    showToast('تم توليد كود التقدم.');
+  } catch (e) {
+    showToast('تعذر توليد كود التقدم.');
+  }
 }
 
 function copyTransferCode() {
   const box = document.getElementById('exportTransferCodeBox');
-  if (!box.value) {
+  if (!box || !box.value.trim()) {
     generateTransferCode();
   }
-  box.select();
-  if (navigator.clipboard && navigator.clipboard.writeText) {
-    navigator.clipboard.writeText(box.value).then(() => {
-      showToast('تم نسخ كود التقدم إلى الحافظة.');
-    }).catch(() => {
-      document.execCommand('copy');
-      showToast('تم نسخ كود التقدم.');
-    });
-  } else {
-    document.execCommand('copy');
-    showToast('تم نسخ كود التقدم.');
-  }
+  const target = document.getElementById('exportTransferCodeBox');
+  if (!target) return;
+  target.select();
+  document.execCommand('copy');
+  showToast('تم نسخ كود التقدم.');
 }
 
 function importProgressFromInput(inputId) {
   const el = document.getElementById(inputId);
   if (!el) return;
+  const raw = el.value.trim();
+  if (!raw) {
+    showToast('الصق كود التقدم أولاً.');
+    return;
+  }
 
   try {
-    const decoded = decodeTransferCode(el.value);
-    const incomingState = decoded && decoded.state ? decoded.state : decoded;
-    if (!incomingState || typeof incomingState !== 'object' || !incomingState.profile) {
-      throw new Error('INVALID');
+    const clean = raw.startsWith('STEP2:') ? raw.slice(6) : raw;
+    const bin = atob(clean);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) {
+      bytes[i] = bin.charCodeAt(i);
+    }
+    const decoded = JSON.parse(new TextDecoder().decode(bytes));
+    if (!decoded || !decoded.state || !decoded.state.profile) {
+      throw new Error('Invalid payload');
     }
 
-    const def = getDefaultState();
-    state = sanitizeStateObject({
-      ...def,
-      ...incomingState,
-      onboarded: true,
-      profile: { ...def.profile, ...incomingState.profile },
-      appearance: { ...def.appearance, ...(incomingState.appearance || {}) },
-      mistakes: {
-        grammar: Array.isArray(incomingState.mistakes?.grammar) ? incomingState.mistakes.grammar : [],
-        reading: Array.isArray(incomingState.mistakes?.reading) ? incomingState.mistakes.reading : [],
-        listening: Array.isArray(incomingState.mistakes?.listening) ? incomingState.mistakes.listening : []
-      }
-    });
-
     forceAuthGateScreen = false;
+    state = sanitizeStateObject(decoded.state);
+    state.onboarded = true;
+
     saveState();
     applyAppearance();
-    renderUserAvatars();
     syncScreens();
-    el.value = '';
-    showToast('تم استيراد التقدم واستعادته بنجاح.');
-  } catch {
-    showToast('كود التقدم غير صالح؛ تأكد من لصق الكود كاملاً دون نقص.');
+    navigateTo('dashboard');
+    showToast('تم استيراد التقدم وحفظه على حسابك.');
+  } catch (e) {
+    showToast('كود التقدم غير صالح أو تالف.');
   }
 }
 
-function renderResetCodeBox() {
-  const display = document.getElementById('resetVerificationCodeDisplay');
-  if (display) display.textContent = currentResetCode;
-}
-
 function confirmResetWithCode() {
-  const input = document.getElementById('resetVerificationInput');
+  const inputEl = document.getElementById('resetVerificationInput');
   const errEl = document.getElementById('resetErrorMsg');
-  const typed = (input.value || '').trim().toUpperCase();
+  if (!inputEl || !errEl) return;
+  const typed = (inputEl.value || '').trim().toUpperCase();
 
   if (typed !== currentResetCode) {
-    errEl.textContent = `الرمز غير مطابق. اكتب الرمز (${currentResetCode}) تماماً للتأكيد.`;
+    errEl.textContent = 'الرمز غير مطابق للرمز الظاهر أعلاه. لم يتم مسح البيانات.';
     errEl.classList.remove('hidden');
     return;
   }
 
   errEl.classList.add('hidden');
-  stopListeningAudio();
-  clearInterval(runnerTimerInterval);
-  document.getElementById('quizRunnerModal').classList.add('hidden');
-
-  try { localStorage.removeItem(STORAGE_KEY); } catch {}
-  memoryFallbackState = null;
-
-  const fresh = getDefaultState();
-  fresh.appearance = { ...state.appearance };
-  state = fresh;
-  forceAuthGateScreen = false;
-  saveState();
-
+  inputEl.value = '';
+  forceAuthGateScreen = true;
+  state = getDefaultState();
   currentResetCode = generateVerificationCode();
-  input.value = '';
-  activeNav = 'dashboard';
-  expandedLessonId = null;
-
+  saveState();
   applyAppearance();
-  renderUserAvatars();
   syncScreens();
-  showToast('تم مسح جميع البيانات وإعادة ضبط المنصة.');
+  showToast('تم مسح البيانات وإعادة الضبط.');
 }
 
-document.addEventListener('DOMContentLoaded', async () => {
-  document.getElementById('onboardingForm').addEventListener('submit', e => {
-    e.preventDefault();
-    const name = document.getElementById('userNameInput').value.trim();
-    const examDate = document.getElementById('examDateInput').value;
-    const plan = document.getElementById('onboardingPlanInput').value || state.profile.plan || 'month';
-    if (!name || !examDate) {
-      showToast('يرجى إدخال الاسم وموعد الاختبار.');
-      return;
-    }
-    state.profile.name = name;
-    state.profile.examDate = examDate;
-    state.profile.plan = plan;
-    state.onboarded = true;
-    forceAuthGateScreen = false;
-    saveState();
-    renderUserAvatars();
-    syncScreens();
-    showToast(`أهلاً بك ${name}، تم تجهيز خطتك.`);
-  });
+/* =====================================================================
+   أدوات مساعدة وتهيئة التطبيق
+===================================================================== */
+function escapeHtml(str) {
+  return String(str)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
 
-  document.getElementById('profilePageForm')?.addEventListener('submit', e => {
-    e.preventDefault();
-    const name = document.getElementById('profileNameInput').value.trim();
-    const examDate = document.getElementById('profileExamDateInput').value;
-    const plan = document.getElementById('profilePlanSelect').value || 'month';
-    if (!name || !examDate) {
-      showToast('يرجى تعبئة الاسم وموعد الاختبار.');
-      return;
-    }
-    state.profile.name = name;
-    state.profile.examDate = examDate;
-    state.profile.plan = plan;
-    saveState();
-    renderAllViews();
-    showToast('تم حفظ التعديلات الشخصية.');
-  });
+function renderAll() {
+  renderDashboard();
+  renderPlanSection();
+  renderMistakesSection();
+  renderMocksSection();
+  renderLinksSection();
+  renderProfileSection();
+  syncAllUserAvatarsEverywhere();
+  mountCleanFooterInsideContentArea();
+  bindTopTitleToDashboard();
+  renderSettingsUI();
+  applySectionFade();
+}
 
-  document.getElementById('settingsProfileForm').addEventListener('submit', e => {
-    e.preventDefault();
-    const name = document.getElementById('settingsNameInput').value.trim();
-    const examDate = document.getElementById('settingsDateInput').value;
-    const plan = document.getElementById('settingsPlanSelect').value || 'month';
-    if (!name || !examDate) {
-      showToast('يرجى تعبئة الاسم وموعد الاختبار.');
-      return;
-    }
-    state.profile.name = name;
-    state.profile.examDate = examDate;
-    state.profile.plan = plan;
-    saveState();
-    renderAllViews();
-    showToast('تم حفظ البيانات وتحديث الخطة.');
-  });
+function handleOnboardingSubmit(e) {
+  if (e) e.preventDefault();
+  const nameEl = document.getElementById('userNameInput');
+  const dateEl = document.getElementById('examDateInput');
+  const planEl = document.getElementById('onboardingPlanInput');
+
+  const name = nameEl ? nameEl.value.trim() : '';
+  const examDate = dateEl ? dateEl.value : '';
+  const plan = planEl ? (planEl.value || 'month') : 'month';
+
+  if (!name || !examDate) {
+    showToast('أدخل الاسم وتاريخ الاختبار للمتابعة.');
+    return;
+  }
+
+  forceAuthGateScreen = false;
+  state.profile.name = name;
+  state.profile.examDate = examDate;
+  state.profile.plan = plan;
+  state.onboarded = true;
+  applyPlanToUnitsAndSections(plan);
+  saveState();
+  syncScreens();
+  navigateTo('dashboard');
+  showToast(`مرحبا ${name}.`);
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+  persistStateLocally(state);
+  ensureUnfinishedQuizModal();
+  ensureQuizReportModal();
+  ensureExtraNavButtonsExist();
+  ensureExtraViewsExist();
+  bindTopTitleToDashboard();
+  renderColorPresets();
+  applyAppearance();
+  applyPlanToUnitsAndSections(state.profile.plan || 'month');
+  syncScreens();
+  initAuthAndCloudSync();
+
+  const onboardingForm = document.getElementById('onboardingForm');
+  if (onboardingForm) {
+    onboardingForm.addEventListener('submit', handleOnboardingSubmit);
+  }
+
+  const profilePageForm = document.getElementById('profilePageForm');
+  if (profilePageForm) {
+    profilePageForm.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const name = document.getElementById('profileNameInput')?.value.trim() || '';
+      const examDate = document.getElementById('profileExamDateInput')?.value || '';
+      const plan = document.getElementById('profilePlanSelect')?.value || 'month';
+      if (!name || !examDate) return;
+
+      state.profile.name = name;
+      state.profile.examDate = examDate;
+      state.profile.plan = plan;
+      applyPlanToUnitsAndSections(plan);
+      saveState();
+      renderAll();
+      showToast('تم حفظ التعديلات على حسابك.');
+    });
+  }
+
+  const picker = document.getElementById('customColorPicker');
+  if (picker) {
+    picker.addEventListener('input', (e) => {
+      setAccentColor(e.target.value);
+    });
+    picker.addEventListener('change', (e) => {
+      setAccentColor(e.target.value);
+    });
+  }
+
+  const settingsForm = document.getElementById('settingsProfileForm');
+  if (settingsForm) {
+    settingsForm.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const name = document.getElementById('settingsNameInput')?.value.trim() || '';
+      const examDate = document.getElementById('settingsDateInput')?.value || '';
+      const plan = document.getElementById('settingsPlanSelect')?.value || 'month';
+      if (!name || !examDate) return;
+
+      state.profile.name = name;
+      state.profile.examDate = examDate;
+      state.profile.plan = plan;
+      applyPlanToUnitsAndSections(plan);
+      saveState();
+      renderAll();
+      resetScrollToTop();
+      showToast('تم حفظ البيانات وتحديث الخطة على حسابك.');
+    });
+  }
+
+  const settingsPlanSelect = document.getElementById('settingsPlanSelect');
+  if (settingsPlanSelect) {
+    settingsPlanSelect.addEventListener('focus', () => {
+      stylePlanSelectAndOptions(settingsPlanSelect, isDarkThemeActive());
+    });
+    settingsPlanSelect.addEventListener('change', (e) => {
+      const plan = e.target.value;
+      state.profile.plan = plan;
+      stylePlanSelectAndOptions(settingsPlanSelect, isDarkThemeActive());
+      applyPlanToUnitsAndSections(plan);
+      saveState();
+      renderAll();
+      showToast(`تم تغيير الخطة إلى ${PLAN_LABELS[plan] || plan}.`);
+    });
+  }
 
   document.querySelectorAll('.nav-btn').forEach(btn => {
-    btn.addEventListener('click', () => navigateTo(btn.getAttribute('data-nav')));
+    btn.addEventListener('click', () => navigateTo(btn.dataset.nav));
   });
 
-  document.getElementById('mobileMenuBtn').addEventListener('click', openSidebar);
-  document.getElementById('closeSidebarBtn').addEventListener('click', closeSidebar);
-  document.getElementById('sidebarBackdrop').addEventListener('click', closeSidebar);
-
-  applyAppearance();
-  renderUserAvatars();
-  syncScreens();
-  await initAuthAndCloudSync();
-  renderUserAvatars();
-});
-// ================= إظهار وتفعيل دائرة الصورة الشخصية في كل مكان =================
-function setupInteractiveAvatarUI() {
-  // 1) تحويل مربع الحرف H العلوي إلى دائرة قابلة للضغط تفتح قائمة تغيير/حذف الصورة
-  const profileTopAvatar = document.querySelector('#view-profile [data-user-avatar-fallback]')?.parentElement;
-  if (profileTopAvatar && !profileTopAvatar.dataset.avatarInteractive) {
-    profileTopAvatar.dataset.avatarInteractive = '1';
-    profileTopAvatar.classList.remove('rounded-2xl');
-    profileTopAvatar.classList.add('rounded-full', 'relative', 'cursor-pointer', 'group');
-    profileTopAvatar.style.width = '72px';
-    profileTopAvatar.style.height = '72px';
-    profileTopAvatar.title = 'اضغط لتغيير أو حذف الصورة';
-
-    // أيقونة كاميرا صغيرة على طرف الدائرة
-    const badge = document.createElement('span');
-    badge.innerHTML = '📷';
-    badge.style.cssText =
-      'position:absolute; bottom:-2px; left:-2px; width:24px; height:24px; border-radius:9999px; ' +
-      'background:var(--accent); color:#fff; font-size:11px; display:flex; align-items:center; ' +
-      'justify-content:center; border:2px solid var(--bg-surface); pointer-events:none;';
-    profileTopAvatar.appendChild(badge);
-
-    // قائمة منبثقة صغيرة (تغيير / حذف)
-    const menu = document.createElement('div');
-    menu.id = 'avatarActionMenu';
-    menu.className = 'hidden surface-card rounded-xl p-1.5 shadow-xl space-y-1';
-    menu.style.cssText = 'position:absolute; top:78px; right:0; z-index:50; min-width:150px;';
-    menu.innerHTML = `
-      <button type="button" onclick="triggerAvatarFilePicker()" class="w-full text-right px-3 py-2 rounded-lg text-xs font-semibold hover:opacity-80 cursor-pointer elevated-box">
-        تغيير الصورة
-      </button>
-      <button type="button" onclick="resetCustomAvatar()" class="w-full text-right px-3 py-2 rounded-lg text-xs font-semibold text-rose-500 hover:bg-rose-500/10 cursor-pointer">
-        حذف الصورة
-      </button>
-    `;
-    profileTopAvatar.style.overflow = 'visible';
-    const imgEl = profileTopAvatar.querySelector('[data-user-avatar-img]');
-    if (imgEl) imgEl.classList.add('rounded-full');
-    profileTopAvatar.appendChild(menu);
-
-    profileTopAvatar.addEventListener('click', (e) => {
-      if (e.target.closest('#avatarActionMenu')) return;
-      menu.classList.toggle('hidden');
-    });
-
-    document.addEventListener('click', (e) => {
-      if (!profileTopAvatar.contains(e.target)) {
-        menu.classList.add('hidden');
-      }
-    });
-  }
-
-  // 2) التأكد من وجود دائرة المعاينة وأزرار الرفع تحت "تغيير الصورة الشخصية"
-  const profileView = document.getElementById('view-profile');
-  if (!profileView) return;
-
-  let fileInput = document.getElementById('profileAvatarUpload');
-  if (!fileInput) {
-    fileInput = document.createElement('input');
-    fileInput.id = 'profileAvatarUpload';
-    fileInput.type = 'file';
-    fileInput.accept = 'image/*';
-    fileInput.className = 'hidden';
-    fileInput.addEventListener('change', handleAvatarFileUpload);
-    profileView.appendChild(fileInput);
-  }
-
-  // البحث عن سطر "تغيير الصورة الشخصية" وإضافة الدائرة والأزرار تحته مباشرة إذا كانت مختفية
-  const labels = Array.from(profileView.querySelectorAll('label, div, p, span'));
-  const targetLabel = labels.find(el => el.children.length === 0 && el.textContent.trim() === 'تغيير الصورة الشخصية');
-  if (targetLabel && !document.getElementById('injectedAvatarControls')) {
-    const controls = document.createElement('div');
-    controls.id = 'injectedAvatarControls';
-    controls.className = 'flex flex-wrap items-center gap-4 pt-2';
-    controls.innerHTML = `
-      <div onclick="triggerAvatarFilePicker()" title="اضغط لاختيار صورة" class="w-16 h-16 rounded-full subtle-box flex items-center justify-center overflow-hidden shrink-0 border cursor-pointer" style="border-color: var(--accent-border);">
-        <img data-user-avatar-img class="w-full h-full object-cover hidden" alt="الصورة الشخصية" />
-        <span data-user-avatar-fallback class="text-xl font-bold" style="color: var(--accent-text);">H</span>
-      </div>
-      <div class="flex flex-wrap items-center gap-2.5">
-        <button type="button" onclick="triggerAvatarFilePicker()" class="accent-btn px-4 py-2 rounded-xl text-xs font-semibold cursor-pointer">
-          تغيير الصورة
-        </button>
-        <button type="button" onclick="resetCustomAvatar()" class="elevated-box px-4 py-2 rounded-xl text-xs font-semibold text-rose-500 cursor-pointer">
-          حذف الصورة
-        </button>
-      </div>
-    `;
-    targetLabel.insertAdjacentElement('afterend', controls);
-  }
-}
-
-// تشغيل الإعداد عند تحميل الصفحة وبعد كل تحديث للشاشات
-document.addEventListener('DOMContentLoaded', () => {
-  setTimeout(() => {
-    setupInteractiveAvatarUI();
-    if (typeof renderUserAvatars === 'function') renderUserAvatars();
-  }, 50);
+  const mobileMenuBtn = document.getElementById('mobileMenuBtn');
+  const closeSidebarBtn = document.getElementById('closeSidebarBtn');
+  const sidebarBackdrop = document.getElementById('sidebarBackdrop');
+  if (mobileMenuBtn) mobileMenuBtn.addEventListener('click', openSidebar);
+  if (closeSidebarBtn) closeSidebarBtn.addEventListener('click', closeSidebar);
+  if (sidebarBackdrop) sidebarBackdrop.addEventListener('click', closeSidebar);
 });
