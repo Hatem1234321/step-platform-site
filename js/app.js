@@ -25,7 +25,6 @@ if (window.supabase && typeof window.supabase.createClient === 'function') {
   window.sbClient = sbClient;
 }
 
-// دالة مساعدة لأي طلب fetch يدوي إلى Supabase لضمان وجود apikey دائماً
 async function supabaseRestFetch(path, options = {}) {
   const sessionResp = sbClient ? await sbClient.auth.getSession() : { data: { session: null } };
   const token = sessionResp?.data?.session?.access_token || SUPABASE_ANON_KEY;
@@ -342,12 +341,13 @@ function updateAuthUI(user) {
     statusEl.textContent = user ? (user.email || 'حساب متصل') : 'وضع الزائر (محلي)';
   }
   if (loginBtn) {
-    loginBtn.style.display = user ? 'none' : 'block';
+    loginBtn.style.display = user ? 'none' : 'flex';
   }
   if (logoutBtn) {
     logoutBtn.style.display = user ? 'block' : 'none';
   }
 
+  renderProfileAvatarBadges();
   setOnboardingStep(user || guestEnteredSetup ? 'profile' : 'auth');
 }
 
@@ -390,7 +390,7 @@ function getDefaultState() {
   const defaultExam = new Date(Date.now() + 25 * 24 * 60 * 60 * 1000).toISOString().split('T')[0];
   return {
     onboarded: false,
-    profile: { name: '', examDate: defaultExam, plan: 'month' },
+    profile: { name: '', examDate: defaultExam, plan: 'month', avatar: '' },
     appearance: { mode: 'dark', accent: DEFAULT_ACCENT_COLOR },
     completedLessons: [],
     completedQuizzes: [],
@@ -467,7 +467,7 @@ function generateVerificationCode() {
 }
 
 /* =====================================================================
-   الثيم: ألوان مبنية من لون المنصة (#375b9a) + أزرار مسطحة + فيد خلفية
+   الثيم والألوان
 ===================================================================== */
 function isDarkThemeActive() {
   return state.appearance.mode !== 'light';
@@ -728,7 +728,7 @@ function setAccentColor(hex) {
 }
 
 /* =====================================================================
-   التنقل والقوائم (اختبارات محاكية + روابط تهمك فوق الإعدادات) + BETA
+   التنقل والقوائم والشارة والصفحة الشخصية
 ===================================================================== */
 function showToast(msg) {
   const toast = document.getElementById('toast');
@@ -1025,7 +1025,7 @@ function navigateTo(view) {
   ensureExtraNavButtonsExist();
   bindTopTitleToDashboard();
   activeNav = view;
-  ['dashboard', 'plan', 'mistakes', 'mocks', 'links', 'settings'].forEach(v => {
+  ['dashboard', 'plan', 'mistakes', 'mocks', 'links', 'profile', 'settings'].forEach(v => {
     const el = document.getElementById(`view-${v}`);
     if (el) {
       el.classList.toggle('hidden', v !== view);
@@ -1063,7 +1063,7 @@ function closeSidebar() {
 }
 
 /* =====================================================================
-   تذييل واحد نظيف بأيقونة التيليجرام والعبارة الجديدة أسفله
+   تذييل واحد نظيف
 ===================================================================== */
 function hideLegacyCreditCardsSafely() {
   const mainApp = document.getElementById('mainApp');
@@ -1155,7 +1155,7 @@ function mountCleanFooterInsideContentArea() {
 }
 
 /* =====================================================================
-   لون أخضر أخف وعصري لإنجاز الدرس + زر تحديد كمكتمل خفيف غير غامق
+   لون إنجاز الدرس + نافذة تأكيد الإنجاز + تقرير الكويز
 ===================================================================== */
 function getCompletedLessonVisuals(isCompleted) {
   if (!isCompleted) {
@@ -1189,9 +1189,6 @@ function getUncompletedActionBtnStyle() {
     : 'background-color: rgba(15, 23, 42, 0.03); color: var(--text-secondary); border: 1px solid rgba(15, 23, 42, 0.14);';
 }
 
-/* =====================================================================
-   نافذة تأكيد الإنجاز لمن لم يحل الكويز (خلفية صلبة غير شفافة)
-===================================================================== */
 function ensureUnfinishedQuizModal() {
   if (document.getElementById('unsolvedQuizConfirmModal')) return;
   const dark = isDarkThemeActive();
@@ -1264,9 +1261,6 @@ function confirmMarkLessonComplete() {
   }
 }
 
-/* =====================================================================
-   نافذة تقرير الكويز بعد الانتهاء (الدرجة + الوقت + كلام مناسب)
-===================================================================== */
 function ensureQuizReportModal() {
   if (document.getElementById('quizReportModal')) return;
   const dark = isDarkThemeActive();
@@ -1349,37 +1343,36 @@ function formatDurationArabic(totalSeconds) {
 }
 
 function buildQuizReportCommentary(correctCount, totalCount, pct, elapsedSeconds) {
-  const name = (state.profile.name || '').trim() || 'بطل';
   const wrongCount = Math.max(0, totalCount - correctCount);
   const timeText = formatDurationArabic(elapsedSeconds).readable;
 
   if (correctCount === totalCount && totalCount > 0) {
     return {
-      heading: `ممتاز يا ${name}، درجة كاملة!`,
-      body: `أنهيت الكويز بدون أي خطأ خلال ${timeText}. تركيزك ممتاز وتطبيقك للقاعدة واضح، كمل بنفس الأسلوب.`,
+      heading: 'النتيجة: درجة كاملة',
+      body: `تم حل جميع الأسئلة (${correctCount} من ${totalCount}) خلال ${timeText}.`,
       boxClass: 'border-emerald-400/35 bg-emerald-500/15 text-emerald-200'
     };
   }
 
   if (pct >= 70) {
     return {
-      heading: `أداء جيد جداً يا ${name}`,
-      body: `حققت ${correctCount} من ${totalCount} في ${timeText}. باقي لك ${wrongCount} ${wrongCount === 1 ? 'سؤال' : 'أسئلة'} فقط؛ راجعها في بنك الأخطاء لتثبيت الفكرة بالكامل.`,
+      heading: 'النتيجة: أداء جيد',
+      body: `الدرجة ${correctCount} من ${totalCount} في ${timeText}. المتبقي ${wrongCount} ${wrongCount === 1 ? 'سؤال' : 'أسئلة'} في بنك الأخطاء.`,
       boxClass: 'border-teal-400/35 bg-teal-500/15 text-teal-200'
     };
   }
 
   if (pct >= 50) {
     return {
-      heading: `بداية طيبة وتحتاج تثبيت بسيط يا ${name}`,
-      body: `أنهيت الكويز خلال ${timeText} بدرجة ${correctCount} من ${totalCount}. تم حفظ الأخطاء في بنك الأخطاء لتراجعها وتفهم سببها بهدوء.`,
+      heading: 'النتيجة: متوسطة',
+      body: `الدرجة ${correctCount} من ${totalCount} في ${timeText}. تم حفظ الأسئلة غير الصحيحة في بنك الأخطاء.`,
       boxClass: 'border-amber-400/35 bg-amber-500/15 text-amber-200'
     };
   }
 
   return {
-    heading: `فرصة ممتازة للتطوير يا ${name}`,
-    body: `الدرجة ${correctCount} من ${totalCount} في ${timeText}. راجع الشرح والأمثلة ثم عد للأسئلة في بنك الأخطاء وستلاحظ تحسناً سريعاً.`,
+    heading: 'النتيجة: تحتاج مراجعة',
+    body: `الدرجة ${correctCount} من ${totalCount} في ${timeText}. يمكن مراجعة الأسئلة غير الصحيحة من بنك الأخطاء.`,
     boxClass: 'border-rose-400/35 bg-rose-500/15 text-rose-200'
   };
 }
@@ -1964,7 +1957,7 @@ function toggleLessonComplete(lessonId) {
 }
 
 /* =====================================================================
-   قسم اختبارات محاكية
+   قسم اختبارات محاكية وروابط تهمك
 ===================================================================== */
 function renderMocksSection() {
   ensureExtraViewsExist();
@@ -2007,9 +2000,6 @@ function renderMocksSection() {
   applySectionFade();
 }
 
-/* =====================================================================
-   قسم روابط تهمك
-===================================================================== */
 function isTelegramResourceLink(link) {
   const url = String(link?.url || '').toLowerCase();
   const text = `${link?.title || ''} ${link?.subtitle || ''}`.toLowerCase();
@@ -2064,7 +2054,7 @@ function renderLinksSection() {
 }
 
 /* =====================================================================
-   صفحة الاختبار المستقلة + نافذة التقرير بعد الكويز
+   صفحة الاختبار المستقلة
 ===================================================================== */
 function openLessonQuiz(section, lessonId) {
   const units = getSafeUnits();
@@ -2386,6 +2376,112 @@ function renderMistakesSection() {
 }
 
 /* =====================================================================
+   الصفحة الشخصية وتغيير الصورة
+===================================================================== */
+function getUserInitials() {
+  const clean = (state.profile?.name || '').trim();
+  if (!clean) return 'م';
+  return clean.slice(0, 2);
+}
+
+function renderProfileAvatarBadges() {
+  const avatar = state.profile?.avatar || '';
+  const isDataOrUrl = avatar.startsWith('data:image') || avatar.startsWith('http');
+  const initials = getUserInitials();
+
+  document.querySelectorAll('[data-user-avatar-img]').forEach(img => {
+    if (isDataOrUrl) {
+      img.src = avatar;
+      img.classList.remove('hidden');
+    } else {
+      img.removeAttribute('src');
+      img.classList.add('hidden');
+    }
+  });
+
+  document.querySelectorAll('[data-user-avatar-fallback]').forEach(span => {
+    if (isDataOrUrl) {
+      span.classList.add('hidden');
+    } else {
+      span.textContent = avatar || initials;
+      span.classList.remove('hidden');
+    }
+  });
+
+  const topName = document.querySelector('[data-topbar-user-name]');
+  if (topName) {
+    topName.textContent = (state.profile?.name || '').trim() || 'الصفحة الشخصية';
+  }
+
+  const accBadge = document.getElementById('topbarAccountBadge');
+  if (accBadge) {
+    accBadge.textContent = currentUser ? (currentUser.email || 'حساب متصل') : 'وضع الزائر';
+  }
+}
+
+function handleAvatarFileUpload(event) {
+  const file = event?.target?.files?.[0];
+  if (!file) return;
+  if (!file.type.startsWith('image/')) {
+    showToast('اختر ملف صورة صالح.');
+    return;
+  }
+  const reader = new FileReader();
+  reader.onload = () => {
+    state.profile.avatar = String(reader.result || '');
+    saveState();
+    renderProfileSection();
+    showToast('تم تحديث الصورة الشخصية.');
+  };
+  reader.readAsDataURL(file);
+}
+
+function pickPresetAvatar(symbol) {
+  state.profile.avatar = symbol;
+  saveState();
+  renderProfileSection();
+  showToast('تم اختيار الرمز الشخصي.');
+}
+
+function resetCustomAvatar() {
+  state.profile.avatar = '';
+  saveState();
+  renderProfileSection();
+  showToast('تمت إزالة الصورة الشخصية.');
+}
+
+function renderProfileSection() {
+  renderProfileAvatarBadges();
+
+  const nameEl = document.getElementById('profileDisplayName');
+  const accBadgeEl = document.getElementById('profileAccountTypeBadge');
+  const lessonsEl = document.getElementById('profileCompletedLessonsCount');
+  const quizzesEl = document.getElementById('profileCompletedQuizzesCount');
+  const mistakesEl = document.getElementById('profileMistakesCount');
+
+  if (nameEl) nameEl.textContent = (state.profile?.name || '').trim() || 'بطل ستيب';
+  if (accBadgeEl) {
+    accBadgeEl.textContent = currentUser ? (currentUser.email || 'حساب متصل') : 'وضع الزائر';
+  }
+  if (lessonsEl) lessonsEl.textContent = state.completedLessons.length;
+  if (quizzesEl) quizzesEl.textContent = state.completedQuizzes.length;
+  if (mistakesEl) {
+    mistakesEl.textContent =
+      (state.mistakes.grammar?.length || 0) +
+      (state.mistakes.reading?.length || 0) +
+      (state.mistakes.listening?.length || 0);
+  }
+
+  const pName = document.getElementById('profileNameInput');
+  const pDate = document.getElementById('profileExamDateInput');
+  const pPlan = document.getElementById('profilePlanSelect');
+
+  if (pName && document.activeElement !== pName) pName.value = state.profile.name || '';
+  if (pDate && document.activeElement !== pDate) pDate.value = state.profile.examDate || '';
+  if (pPlan && document.activeElement !== pPlan) pPlan.value = state.profile.plan || 'month';
+}
+
+/* =====================================================================
    الإعدادات
 ===================================================================== */
 function renderColorPresets() {
@@ -2593,6 +2689,7 @@ function renderAll() {
   renderMistakesSection();
   renderMocksSection();
   renderLinksSection();
+  renderProfileSection();
   mountCleanFooterInsideContentArea();
   bindTopTitleToDashboard();
   renderSettingsUI();
@@ -2641,6 +2738,25 @@ document.addEventListener('DOMContentLoaded', () => {
   const onboardingForm = document.getElementById('onboardingForm');
   if (onboardingForm) {
     onboardingForm.addEventListener('submit', handleOnboardingSubmit);
+  }
+
+  const profilePageForm = document.getElementById('profilePageForm');
+  if (profilePageForm) {
+    profilePageForm.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const name = document.getElementById('profileNameInput')?.value.trim() || '';
+      const examDate = document.getElementById('profileExamDateInput')?.value || '';
+      const plan = document.getElementById('profilePlanSelect')?.value || 'month';
+      if (!name || !examDate) return;
+
+      state.profile.name = name;
+      state.profile.examDate = examDate;
+      state.profile.plan = plan;
+      applyPlanToUnitsAndSections(plan);
+      saveState();
+      renderAll();
+      showToast('تم حفظ بيانات الصفحة الشخصية.');
+    });
   }
 
   const picker = document.getElementById('customColorPicker');
