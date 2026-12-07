@@ -3217,3 +3217,25 @@ document.addEventListener('DOMContentLoaded', () => {
   if (closeSidebarBtn) closeSidebarBtn.addEventListener('click', closeSidebar);
   if (sidebarBackdrop) sidebarBackdrop.addEventListener('click', closeSidebar);
 });
+/* تثبيت القائمة الجانبية على اليمين وعدم شمولها في السكرول */
+#mainApp {
+  overflow-x: visible !important;
+}
+
+@media (min-width: 1024px) {
+  #sidebar {
+    position: fixed !important;
+    top: 0 !important;
+    right: 0 !important;
+    bottom: 0 !important;
+    height: 100vh !important;
+    width: 16rem !important; /* w-64 */
+    overflow-y: auto !important;
+    overscroll-behavior: contain;
+    transform: translateX(0) !important;
+  }
+
+  #mainApp > main {
+    padding-right: 16rem !important;
+  }
+}
