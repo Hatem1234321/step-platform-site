@@ -1,167 +1,66 @@
-/* =====================================================================
-   1. التصميم المتغيّر للثيم والألوان المدمجة (Dark Default + Light Support)
-===================================================================== */
-:root {
-  --ease-calm: cubic-bezier(0.22, 1, 0.36, 1);
-  --accent: #2dd4bf;
-  --accent-hover: #5eead4;
-  --accent-soft: rgba(45, 212, 191, 0.14);
-  --accent-border: rgba(45, 212, 191, 0.34);
-  --accent-text: #2dd4bf;
-  --on-accent: #071312;
-
-  --bg-app: #0d0f13;
-  --bg-surface: #14181f;
-  --bg-subtle: #191e27;
-  --bg-elevated: #212733;
-  --text-primary: #eef2f6;
-  --text-secondary: #a6b0bf;
-  --text-muted: #768192;
-  --border-color: #262d3a;
+/* تثبيت القائمة الجانبية على اليمين بشكل نظيف دون خلل في التخطيط */
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
 }
 
-html:not(.dark) {
-  --accent: #0f766e;
-  --accent-hover: #115e59;
-  --accent-soft: rgba(15, 118, 110, 0.11);
-  --accent-border: rgba(15, 118, 110, 0.32);
-  --accent-text: #0f766e;
-  --on-accent: #ffffff;
-
-  --bg-app: #f3f5f7;
-  --bg-surface: #ffffff;
-  --bg-subtle: #f8fafc;
-  --bg-elevated: #eef2f6;
-  --text-primary: #14181f;
-  --text-secondary: #4b5563;
-  --text-muted: #6b7280;
-  --border-color: #e2e8f0;
+#mainApp {
+  position: relative;
+  min-height: 100vh;
+  overflow-x: clip !important;
 }
 
-body {
-  font-family: 'IBM Plex Sans Arabic', -apple-system, BlinkMacSystemFont, sans-serif;
-  background-color: var(--bg-app);
-  color: var(--text-primary);
-  transition: background-color 0.28s var(--ease-calm), color 0.28s var(--ease-calm);
-  -webkit-font-smoothing: antialiased;
-}
-
-.font-en {
-  font-family: 'Inter', sans-serif;
-  direction: ltr;
-  text-align: left;
-}
-
-.surface-card {
-  background-color: var(--bg-surface);
-  border: 1px solid var(--border-color);
-  transition: background-color 0.28s var(--ease-calm), border-color 0.28s var(--ease-calm);
-}
-
-.subtle-box {
-  background-color: var(--bg-subtle);
-  border: 1px solid var(--border-color);
-  transition: background-color 0.24s var(--ease-calm), border-color 0.24s var(--ease-calm);
-}
-
-.elevated-box {
-  background-color: var(--bg-elevated);
-  border: 1px solid var(--border-color);
-  transition: background-color 0.24s var(--ease-calm), border-color 0.24s var(--ease-calm);
-}
-
-.accent-btn {
-  background-color: var(--accent);
-  color: var(--on-accent);
-  transition: background-color 0.22s var(--ease-calm), transform 0.18s var(--ease-calm), opacity 0.2s var(--ease-calm);
-}
-
-.accent-btn:hover:not(:disabled) {
-  background-color: var(--accent-hover);
-}
-
-.accent-btn:active:not(:disabled) {
-  transform: scale(0.985);
-}
-
-.accent-badge {
-  background-color: var(--accent-soft);
-  color: var(--accent-text);
-  border: 1px solid var(--accent-border);
-}
-
-.accent-bar {
-  background-color: var(--accent);
-  transition: width 0.45s var(--ease-calm), background-color 0.28s var(--ease-calm);
-}
-
-.nav-item-active {
-  background-color: var(--accent-soft);
-  color: var(--accent-text);
-  border-right: 3px solid var(--accent);
-  font-weight: 600;
-}
-
-/* =====================================================================
-   2. حركات وانميشنات هادئة ومنضبطة (Calm Accordion & View Transitions)
-===================================================================== */
-@keyframes calmFadeIn {
-  from {
-    opacity: 0;
-    transform: translateY(8px);
+@media (min-width: 1024px) {
+  #sidebar {
+    position: fixed !important;
+    top: 0 !important;
+    right: 0 !important;
+    bottom: 0 !important;
+    left: auto !important;
+    width: 16.5rem !important;
+    height: 100vh !important;
+    overflow-y: auto !important;
+    overflow-x: hidden !important;
+    overscroll-behavior: contain;
+    transform: translateX(0) !important;
+    z-index: 40;
   }
-  to {
-    opacity: 1;
-    transform: translateY(0);
+
+  #mainApp > main {
+    margin-right: 16.5rem !important;
+    padding-right: 1.75rem !important;
+    padding-left: 1.75rem !important;
+    max-width: 82rem !important;
+    width: calc(100% - 16.5rem) !important;
   }
 }
 
-.view-enter {
-  animation: calmFadeIn 0.3s var(--ease-calm) both;
+/* تكبير طفيف وواضح للعناصر الرئيسية في الصفحة */
+#mainApp main h1 {
+  font-size: clamp(1.65rem, 2.4vw, 2.15rem) !important;
+  line-height: 1.3 !important;
 }
 
-.accordion-drawer {
-  display: grid;
-  grid-template-rows: 0fr;
-  opacity: 0;
-  transition: grid-template-rows 0.36s var(--ease-calm), opacity 0.28s var(--ease-calm);
+#mainApp main h2 {
+  font-size: clamp(1.15rem, 1.5vw, 1.35rem) !important;
 }
 
-.accordion-drawer.is-open {
-  grid-template-rows: 1fr;
-  opacity: 1;
+#mainApp main .surface-card {
+  padding: 1.35rem 1.5rem !important;
+  border-radius: 1.15rem !important;
 }
 
-.accordion-inner {
-  overflow: hidden;
-  min-height: 0;
+#mainApp main #daysRemainingNum,
+#mainApp main #overallProgressText,
+#mainApp main #profileCompletedLessonsCount,
+#mainApp main #profileCompletedQuizzesCount,
+#mainApp main #profileMistakesCount {
+  font-size: clamp(1.85rem, 2.6vw, 2.35rem) !important;
+  line-height: 1.15 !important;
 }
 
-.chevron-icon {
-  transition: transform 0.3s var(--ease-calm);
-}
-
-.is-open-chevron {
-  transform: rotate(180deg);
-}
-
-@media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after {
-    animation-duration: 0.01ms !important;
-    animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
-    scroll-behavior: auto !important;
-  }
-}
-
-::-webkit-scrollbar {
-  width: 7px;
-  height: 7px;
-}
-::-webkit-scrollbar-track {
-  background: transparent;
-}
-::-webkit-scrollbar-thumb {
-  background: var(--border-color);
-  border-radius: 9999px;
+#mainApp main button,
+#mainApp main .nav-btn {
+  font-size: 0.9rem !important;
 }
