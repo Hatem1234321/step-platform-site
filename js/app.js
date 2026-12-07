@@ -3252,3 +3252,500 @@ document.addEventListener('DOMContentLoaded', () => {
   if (closeSidebarBtn) closeSidebarBtn.addEventListener('click', closeSidebar);
   if (sidebarBackdrop) sidebarBackdrop.addEventListener('click', closeSidebar);
 });
+/* === قائمة تغيير أو حذف صورة الملف الشخصي === */
+(function () {
+  let menuOpen = false;
+
+  function setupAvatarMenu() {
+    const profileView = document.getElementById('view-profile');
+    if (!profileView) return;
+
+    const triggerEl =
+      document.getElementById('profileAvatarInteractiveSlot') ||
+      document.querySelector('#view-profile .profile-avatar-trigger') ||
+      document.getElementById('profileAvatarBtn') ||
+      profileView.querySelector('img')?.parentElement;
+
+    if (!triggerEl) return;
+
+    triggerEl.style.position = 'relative';
+    triggerEl.style.cursor = 'pointer';
+
+    // 1. إنشاء حقل اختيار الصورة المخفي إذا لم يكن موجوداً
+    let fileInput = document.getElementById('customAvatarFileInput');
+    if (!fileInput) {
+      fileInput = document.createElement('input');
+      fileInput.type = 'file';
+      fileInput.id = 'customAvatarFileInput';
+      fileInput.accept = 'image/*';
+      fileInput.style.display = 'none';
+      fileInput.addEventListener('change', (e) => {
+        const file = e.target.files?.[0];
+        if (!file) return;
+        const reader = new FileReader();
+        reader.onload = () => {
+          if (typeof reader.result !== 'string') return;
+          if (typeof state !== 'undefined') {
+            state.profile = state.profile || {};
+            state.profile.avatar = reader.result;
+          }
+          menuOpen = false;
+          if (typeof saveState === 'function') saveState();
+          if (typeof renderAll === 'function') renderAll();
+          if (typeof showToast === 'function') showToast('تم تغيير الصورة.');
+        };
+        reader.readAsDataURL(file);
+        e.target.value = '';
+      });
+      document.body.appendChild(fileInput);
+    }
+
+    // 2. إنشاء القائمة المنبثقة
+    let menu = document.getElementById('simpleAvatarMenu');
+    if (!menu) {
+      menu = document.createElement('div');
+      menu.id = 'simpleAvatarMenu';
+      menu.style.cssText = `
+        position: absolute;
+        top: calc(100% + 8px);
+        right: 0;
+        z-index: 9999;
+        min-width: 155px;
+        padding: 6px;
+        border-radius: 12px;
+        background: #111827;
+        color: #f8fafc;
+        border: 1px solid rgba(148, 163, 184, 0.3);
+        box-shadow: 0 10px 25px rgba(0, 0, 0, 0.45);
+        display: none;
+      `;
+
+      const btnChange = document.createElement('button');
+      btnChange.type = 'button';
+      btnChange.textContent = 'تغيير الصورة';
+      btnChange.style.cssText = 'width:100%;text-align:right;padding:8px 12px;border-radius:8px;font-size:13px;font-weight:600;background:transparent;color:#f8fafc;border:none;cursor:pointer;display:block;';
+      btnChange.onclick = (e) => {
+        e.stopPropagation();
+        menuOpen = false;
+        menu.style.display = 'none';
+        fileInput.click();
+      };
+
+      const btnDelete = document.createElement('button');
+      btnDelete.type = 'button';
+      btnDelete.id = 'simpleAvatarDeleteBtn';
+      btnDelete.textContent = 'حذف الصورة';
+      btnDelete.style.cssText = 'width:100%;text-align:right;padding:8px 12px;border-radius:8px;font-size:13px;font-weight:600;background:transparent;color:#f87171;border:none;cursor:pointer;display:block;margin-top:2px;';
+      btnDelete.onclick = (e) => {
+        e.stopPropagation();
+        if (typeof state !== 'undefined' && state.profile) {
+          state.profile.avatar = '';
+        }
+        menuOpen = false;
+        menu.style.display = 'none';
+        if (typeof saveState === 'function') saveState();
+        if (typeof renderAll === 'function') renderAll();
+        if (typeof showToast === 'function') showToast('تم حذف الصورة.');
+      };
+
+      menu.appendChild(btnChange);
+      menu.appendChild(btnDelete);
+      triggerEl.appendChild(menu);
+
+      // فتح وإغلاق القائمة عند الضغط على الصورة
+      triggerEl.addEventListener('click', (e) => {
+        if (e.target.closest('#simpleAvatarMenu')) return;
+        e.preventDefault();
+        e.stopPropagation();
+        menuOpen = !menuOpen;
+        const delBtn = document.getElementById('simpleAvatarDeleteBtn');
+        const hasImg = Boolean(typeof state !== 'undefined' && state.profile && state.profile.avatar);
+        if (delBtn) delBtn.style.display = hasImg ? 'block' : 'none';
+        menu.style.display = menuOpen ? 'block' : 'none';
+      }, true);
+
+      // إغلاق القائمة عند الضغط في أي مكان خارجها
+      document.addEventListener('click', (e) => {
+        if (menuOpen && !triggerEl.contains(e.target)) {
+          menuOpen = false;
+          menu.style.display = 'none';
+        }
+      });
+    }
+  }
+
+  // يعمل تلقائياً عند تحميل الصفحة وعند أي تحديث للواجهة
+  window.addEventListener('load', setupAvatarMenu);
+  setInterval(setupAvatarMenu, 1000);
+})();
+/* =====================================================================
+   قسم "نماذج الحساني" (30 نموذج لكل قسم + فتح/طي + بحث)
+===================================================================== */
+(function () {
+  const HASSANI_SECTIONS = [
+    { key: 'grammar', label: 'القرامر', prefix: 'قرامر الحساني' },
+    { key: 'reading', label: 'الريدنق', prefix: 'ريدنق الحساني' },
+    { key: 'listening', label: 'الاستماع', prefix: 'استماع الحساني' }
+  ];
+
+  const HASSANI_MODELS = (() => {
+    const data = { grammar: [], reading: [], listening: [] };
+    HASSANI_SECTIONS.forEach(sec => {
+      for (let i = 1; i <= 30; i++) {
+        const num = String(i).padStart(2, '0');
+        data[sec.key].push({
+          id: `hassani-${sec.key}-${i}`,
+          number: i,
+          section: sec.key,
+          sectionLabel: sec.label,
+          title: `${sec.prefix} — نموذج ${num}`,
+          summary: `نموذج تجريبي رقم ${num} لقسم ${sec.label} ضمن سلسلة نماذج الحساني (بدون أسئلة).`,
+          notes: `محتوى تجريبي قابل للفتح خاص بالنموذج رقم ${num} في قسم ${sec.label}. يمكنك تعديل هذا النص لاحقاً لإضافة ملاحظات أو روابط أو ملفات النموذج.`
+        });
+      }
+    });
+    return data;
+  })();
+
+  let activeHassaniTab = 'grammar';
+  let hassaniSearchQuery = '';
+  let hassaniSearchAllSections = false;
+  let expandedHassaniId = null;
+
+  function escapeText(str) {
+    return String(str || '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  function getHassaniIconSvg() {
+    return `
+      <svg class="w-4 h-4 shrink-0" style="color: var(--text-secondary);" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">
+        <path stroke-linecap="round" stroke-linejoin="round" d="M19 11H5m14 0a2 2 0 012 2v6a2 2 0 01-2 2H5a2 2 0 01-2-2v-6a2 2 0 012-2m14 0V9a2 2 0 00-2-2M5 11V9a2 2 0 012-2m0 0V5a2 2 0 012-2h6a2 2 0 012 2v2M7 7h10" />
+      </svg>
+    `;
+  }
+
+  function ensureHassaniViewAndNav() {
+    // 1. إنشاء الصفحة إذا لم تكن موجودة
+    const dashView = document.getElementById('view-dashboard');
+    const viewsContainer = dashView ? dashView.parentElement : null;
+
+    if (viewsContainer && !document.getElementById('view-hassani')) {
+      const sectionEl = document.createElement('section');
+      sectionEl.id = 'view-hassani';
+      sectionEl.className = 'hidden space-y-6';
+      sectionEl.innerHTML = `
+        <div class="surface-card rounded-2xl p-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+          <div class="flex items-start gap-3.5">
+            <div class="subtle-box p-2.5 rounded-xl shrink-0">
+              ${getHassaniIconSvg()}
+            </div>
+            <div class="space-y-1">
+              <h2 class="text-xl font-bold">نماذج الحساني</h2>
+              <p class="text-xs sm:text-sm" style="color: var(--text-muted);">
+                30 نموذجاً تجريبياً قابلاً للفتح في كل قسم (القرامر، الريدنق، الاستماع) بدون أسئلة.
+              </p>
+            </div>
+          </div>
+          <span id="hassaniResultsCounter" class="accent-badge text-xs font-bold px-3 py-1 rounded-full self-start sm:self-center">
+            30 نموذج
+          </span>
+        </div>
+
+        <div class="surface-card rounded-2xl p-4 sm:p-5 space-y-4">
+          <div class="grid grid-cols-3 gap-2.5" id="hassaniTabsRow">
+            <button type="button" data-hassani-tab="grammar" class="hassani-tab-btn py-2.5 px-3 rounded-xl text-xs sm:text-sm font-semibold cursor-pointer transition text-center">
+              القرامر (30)
+            </button>
+            <button type="button" data-hassani-tab="reading" class="hassani-tab-btn py-2.5 px-3 rounded-xl text-xs sm:text-sm font-semibold cursor-pointer transition text-center">
+              الريدنق (30)
+            </button>
+            <button type="button" data-hassani-tab="listening" class="hassani-tab-btn py-2.5 px-3 rounded-xl text-xs sm:text-sm font-semibold cursor-pointer transition text-center">
+              الاستماع (30)
+            </button>
+          </div>
+
+          <div class="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
+            <div class="relative flex-1">
+              <input
+                type="search"
+                id="hassaniSearchInput"
+                placeholder="ابحث برقم النموذج أو العنوان (مثال: 05 أو قرامر أو نموذج 12)..."
+                class="w-full subtle-box rounded-xl px-4 py-2.5 text-xs sm:text-sm outline-none"
+              />
+            </div>
+
+            <button
+              type="button"
+              id="hassaniScopeBtn"
+              class="subtle-box px-3.5 py-2.5 rounded-xl text-xs font-semibold cursor-pointer shrink-0 transition"
+            >
+              القسم الحالي
+            </button>
+
+            <button
+              type="button"
+              id="hassaniClearSearchBtn"
+              class="elevated-box px-3.5 py-2.5 rounded-xl text-xs font-semibold cursor-pointer shrink-0 transition hidden"
+            >
+              مسح البحث
+            </button>
+          </div>
+        </div>
+
+        <div id="hassaniModelsList" class="space-y-3"></div>
+      `;
+      viewsContainer.appendChild(sectionEl);
+
+      // ربط أحداث التبويبات والبحث
+      sectionEl.querySelectorAll('.hassani-tab-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          activeHassaniTab = btn.dataset.hassaniTab;
+          expandedHassaniId = null;
+          renderHassaniSection();
+        });
+      });
+
+      const searchInput = sectionEl.querySelector('#hassaniSearchInput');
+      const scopeBtn = sectionEl.querySelector('#hassaniScopeBtn');
+      const clearBtn = sectionEl.querySelector('#hassaniClearSearchBtn');
+
+      if (searchInput) {
+        searchInput.addEventListener('input', (e) => {
+          hassaniSearchQuery = (e.target.value || '').trim();
+          if (clearBtn) {
+            clearBtn.classList.toggle('hidden', !hassaniSearchQuery);
+          }
+          renderHassaniSection();
+        });
+      }
+
+      if (scopeBtn) {
+        scopeBtn.addEventListener('click', () => {
+          hassaniSearchAllSections = !hassaniSearchAllSections;
+          scopeBtn.textContent = hassaniSearchAllSections ? 'بحث في كل الأقسام' : 'القسم الحالي';
+          renderHassaniSection();
+        });
+      }
+
+      if (clearBtn) {
+        clearBtn.addEventListener('click', () => {
+          hassaniSearchQuery = '';
+          if (searchInput) {
+            searchInput.value = '';
+            searchInput.focus();
+          }
+          clearBtn.classList.add('hidden');
+          renderHassaniSection();
+        });
+      }
+    }
+
+    // 2. إضافة زر "نماذج الحساني" في القائمة الجانبية
+    const sampleBtn = document.querySelector('.nav-btn');
+    const navContainer = sampleBtn ? sampleBtn.parentElement : null;
+
+    if (navContainer && !navContainer.querySelector('.nav-btn[data-nav="hassani"]')) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.dataset.nav = 'hassani';
+      btn.className = sampleBtn
+        ? `${sampleBtn.className.replace('nav-item-active', '').trim()} flex items-center gap-3 py-3 px-4`
+        : 'nav-btn w-full text-right py-3 px-4 rounded-xl text-sm font-semibold flex items-center gap-3 cursor-pointer';
+      btn.innerHTML = `
+        ${getHassaniIconSvg()}
+        <span>نماذج الحساني</span>
+      `;
+
+      const linksBtn = navContainer.querySelector('.nav-btn[data-nav="links"]');
+      const settingsBtn = navContainer.querySelector('.nav-btn[data-nav="settings"]');
+      if (linksBtn) {
+        navContainer.insertBefore(btn, linksBtn);
+      } else if (settingsBtn) {
+        navContainer.insertBefore(btn, settingsBtn);
+      } else {
+        navContainer.appendChild(btn);
+      }
+
+      btn.addEventListener('click', (e) => {
+        e.preventDefault();
+        openHassaniPage();
+      });
+    }
+  }
+
+  function getFilteredHassaniModels() {
+    const sourceList = hassaniSearchAllSections
+      ? [
+          ...HASSANI_MODELS.grammar,
+          ...HASSANI_MODELS.reading,
+          ...HASSANI_MODELS.listening
+        ]
+      : (HASSANI_MODELS[activeHassaniTab] || []);
+
+    const q = hassaniSearchQuery.toLowerCase();
+    if (!q) return sourceList;
+
+    // دعم البحث بالرقم سواء كتب المستخدم "5" أو "05" أو "نموذج 5"
+    const numericMatch = q.match(/^\d+$/);
+    const parsedNum = numericMatch ? parseInt(q, 10) : null;
+
+    return sourceList.filter(item => {
+      const haystack = `${item.title} ${item.summary} ${item.notes} ${item.sectionLabel} ${item.number}`.toLowerCase();
+      if (haystack.includes(q)) return true;
+      if (parsedNum !== null && item.number === parsedNum) return true;
+      return false;
+    });
+  }
+
+  function toggleHassaniModel(modelId) {
+    expandedHassaniId = expandedHassaniId === modelId ? null : modelId;
+
+    document.querySelectorAll('[data-hassani-card]').forEach(card => {
+      const id = card.getAttribute('data-hassani-card');
+      const isOpen = id === expandedHassaniId;
+      const trigger = card.querySelector('[data-hassani-trigger]');
+      const body = card.querySelector('[data-hassani-body]');
+      const arrow = card.querySelector('[data-hassani-arrow]');
+
+      if (trigger) trigger.setAttribute('aria-expanded', String(isOpen));
+      if (body) body.classList.toggle('hidden', !isOpen);
+      if (arrow) arrow.style.transform = isOpen ? 'rotate(180deg)' : 'rotate(0deg)';
+    });
+  }
+
+  function renderHassaniSection() {
+    ensureHassaniViewAndNav();
+
+    document.querySelectorAll('.hassani-tab-btn').forEach(btn => {
+      const isActive = btn.dataset.hassaniTab === activeHassaniTab;
+      btn.className = `hassani-tab-btn py-2.5 px-3 rounded-xl text-xs sm:text-sm font-semibold cursor-pointer transition text-center ${isActive ? 'accent-btn' : 'subtle-box'}`;
+    });
+
+    const listEl = document.getElementById('hassaniModelsList');
+    const counterEl = document.getElementById('hassaniResultsCounter');
+    if (!listEl) return;
+
+    const filtered = getFilteredHassaniModels();
+    if (counterEl) {
+      counterEl.textContent = hassaniSearchQuery
+        ? `${filtered.length} نتيجة`
+        : `${filtered.length} نموذج`;
+    }
+
+    if (!filtered.length) {
+      listEl.innerHTML = `
+        <div class="surface-card rounded-2xl p-8 text-center space-y-1.5">
+          <div class="text-base font-bold">لا توجد نماذج مطابقة لبحثك</div>
+          <p class="text-xs" style="color: var(--text-muted);">جرّب كلمة أو رقم آخر، أو بدّل نطاق البحث.</p>
+        </div>
+      `;
+      if (typeof applySectionFade === 'function') applySectionFade();
+      return;
+    }
+
+    listEl.innerHTML = filtered.map(item => {
+      const isOpen = expandedHassaniId === item.id;
+      const numLabel = String(item.number).padStart(2, '0');
+
+      return `
+        <div data-hassani-card="${item.id}" class="surface-card rounded-2xl overflow-hidden transition">
+          <button
+            type="button"
+            data-hassani-trigger
+            aria-expanded="${isOpen}"
+            class="w-full p-4 sm:p-5 flex items-center justify-between gap-3 text-right cursor-pointer hover:opacity-95 transition"
+          >
+            <div class="flex items-center gap-3 min-w-0">
+              <span class="accent-badge text-xs font-bold px-2.5 py-1 rounded-lg shrink-0">#${numLabel}</span>
+              <div class="min-w-0 space-y-0.5">
+                <div class="flex flex-wrap items-center gap-2">
+                  <span class="font-bold text-sm sm:text-base">${escapeText(item.title)}</span>
+                  ${hassaniSearchAllSections ? `<span class="text-[11px] px-2 py-0.5 rounded-full subtle-box">${escapeText(item.sectionLabel)}</span>` : ''}
+                </div>
+                <div class="text-xs truncate" style="color: var(--text-muted);">${escapeText(item.summary)}</div>
+              </div>
+            </div>
+
+            <svg data-hassani-arrow class="w-5 h-5 shrink-0 transition-transform duration-200" style="color: var(--text-secondary); transform: rotate(${isOpen ? '180deg' : '0deg'});" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7" />
+            </svg>
+          </button>
+
+          <div data-hassani-body class="${isOpen ? '' : 'hidden'} px-4 sm:px-5 pb-5 pt-2 border-t" style="border-color: var(--border-color);">
+            <div class="subtle-box rounded-xl p-4 space-y-2">
+              <div class="text-xs font-bold" style="color: var(--accent-text);">
+                ${escapeText(item.sectionLabel)} • نموذج تجريبي (${numLabel} / 30)
+              </div>
+              <p class="text-xs sm:text-sm leading-relaxed" style="color: var(--text-secondary);">
+                ${escapeText(item.notes)}
+              </p>
+            </div>
+          </div>
+        </div>
+      `;
+    }).join('');
+
+    listEl.querySelectorAll('[data-hassani-trigger]').forEach(btn => {
+      btn.addEventListener('click', (e) => {
+        e.preventDefault();
+        const card = btn.closest('[data-hassani-card]');
+        if (card) {
+          toggleHassaniModel(card.getAttribute('data-hassani-card'));
+        }
+      });
+    });
+
+    if (typeof applySectionFade === 'function') applySectionFade();
+  }
+
+  function openHassaniPage() {
+    ensureHassaniViewAndNav();
+
+    ['dashboard', 'plan', 'mistakes', 'mocks', 'links', 'profile', 'settings', 'hassani'].forEach(v => {
+      const el = document.getElementById(`view-${v}`);
+      if (!el) return;
+      const isTarget = v === 'hassani';
+      el.classList.toggle('hidden', !isTarget);
+      if (isTarget) {
+        el.scrollTop = 0;
+        el.classList.remove('view-enter');
+        void el.offsetWidth;
+        el.classList.add('view-enter');
+      }
+    });
+
+    document.querySelectorAll('.nav-btn').forEach(btn => {
+      btn.classList.toggle('nav-item-active', btn.dataset.nav === 'hassani');
+    });
+
+    if (typeof closeSidebar === 'function') closeSidebar();
+    if (typeof mountCleanFooterInsideContentArea === 'function') mountCleanFooterInsideContentArea();
+    renderHassaniSection();
+    window.scrollTo({ top: 0, left: 0, behavior: 'auto' });
+  }
+
+  // إخفاء صفحة الحساني تلقائياً عند الانتقال لأي تبويب آخر في القائمة
+  document.addEventListener('click', (e) => {
+    const navBtn = e.target.closest('.nav-btn');
+    if (!navBtn) return;
+    const navTarget = navBtn.dataset.nav;
+    const hassaniView = document.getElementById('view-hassani');
+    if (navTarget && navTarget !== 'hassani' && hassaniView) {
+      hassaniView.classList.add('hidden');
+    }
+  }, true);
+
+  document.addEventListener('DOMContentLoaded', () => {
+    ensureHassaniViewAndNav();
+    renderHassaniSection();
+  });
+
+  if (document.readyState === 'interactive' || document.readyState === 'complete') {
+    ensureHassaniViewAndNav();
+    renderHassaniSection();
+  }
+})();
