@@ -14,7 +14,7 @@ let isSigningOut = false;
 let cloudSyncTimer = null;
 let guestEnteredSetup = false;
 let forceAuthGateScreen = false;
-let authMode = 'login'; // 'login' | 'signup'
+let authMode = 'login';
 
 if (window.supabase && typeof window.supabase.createClient === 'function') {
   sbClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
@@ -52,6 +52,16 @@ async function supabaseRestFetch(path, options = {}) {
 }
 window.supabaseRestFetch = supabaseRestFetch;
 
+function getStudyData() {
+  if (typeof STUDY_DATA !== 'undefined' && STUDY_DATA && typeof STUDY_DATA === 'object') {
+    return STUDY_DATA;
+  }
+  if (window.STUDY_DATA && typeof window.STUDY_DATA === 'object') {
+    return window.STUDY_DATA;
+  }
+  return { grammar: [], reading: [], listening: [] };
+}
+
 function sanitizeStateObject(rawState) {
   const def = getDefaultState();
   const parsed = rawState && typeof rawState === 'object' ? rawState : {};
@@ -67,11 +77,18 @@ function sanitizeStateObject(rawState) {
     mergedAppearance.accent = DEFAULT_ACCENT_COLOR;
   }
 
+  const cleanedName = String(parsed.profile?.name || '').trim();
+  const safeName = cleanedName === 'بطل ستيب' ? '' : cleanedName;
+
   return {
     ...def,
     ...parsed,
     onboarded: Boolean(parsed.onboarded),
-    profile: { ...def.profile, ...(parsed.profile || {}) },
+    profile: {
+      ...def.profile,
+      ...(parsed.profile || {}),
+      name: safeName
+    },
     appearance: mergedAppearance,
     completedLessons: Array.isArray(parsed.completedLessons) ? parsed.completedLessons : [],
     completedQuizzes: Array.isArray(parsed.completedQuizzes) ? parsed.completedQuizzes : [],
@@ -533,7 +550,7 @@ async function initAuthAndCloudSync() {
   });
 }
 
-// ================= إدارة الصورة الشخصية والتفاعل مع الدائرة =================
+// ================= إدارة الصورة الشخصية بالضغط المباشر عليها فقط =================
 function getUserInitial() {
   const name = (state?.profile?.name || currentUser?.email || 'م').trim();
   return name ? name.charAt(0).toUpperCase() : 'م';
@@ -544,12 +561,6 @@ function renderUserAvatars() {
   const initial = getUserInitial();
 
   document.querySelectorAll('[data-user-avatar-img]').forEach((img) => {
-    const parentCircle = img.closest('.rounded-full') || img.parentElement;
-    if (parentCircle) {
-      parentCircle.classList.remove('hidden');
-      parentCircle.classList.add('rounded-full');
-    }
-
     if (avatarValue && (avatarValue.startsWith('data:image') || avatarValue.startsWith('http'))) {
       img.src = avatarValue;
       img.classList.remove('hidden');
@@ -562,19 +573,7 @@ function renderUserAvatars() {
   });
 
   document.querySelectorAll('[data-user-avatar-fallback]').forEach((span) => {
-    const parentCircle = span.closest('.rounded-full') || span.parentElement;
-    if (parentCircle) {
-      parentCircle.classList.remove('hidden');
-      parentCircle.classList.add('rounded-full');
-    }
-
-    if (avatarValue && !avatarValue.startsWith('data:image') && !avatarValue.startsWith('http')) {
-      span.textContent = avatarValue;
-      span.classList.remove('hidden');
-      span.style.display = 'inline-flex';
-      span.style.alignItems = 'center';
-      span.style.justifyContent = 'center';
-    } else if (!avatarValue) {
+    if (!avatarValue) {
       span.textContent = initial;
       span.classList.remove('hidden');
       span.style.display = 'inline-flex';
@@ -613,111 +612,9 @@ function handleAvatarFileUpload(event) {
   event.target.value = '';
 }
 
-function pickPresetAvatar(emoji) {
-  state.profile.avatar = emoji;
-  saveState();
-  renderUserAvatars();
-  showToast('تم اختيار الرمز للصورة الشخصية.');
-}
-
-function resetCustomAvatar() {
-  state.profile.avatar = '';
-  saveState();
-  renderUserAvatars();
-  showToast('تم حذف الصورة الشخصية.');
-}
-
-function setupInteractiveAvatarUI() {
-  const profileTopAvatar = document.querySelector('#view-profile [data-user-avatar-fallback]')?.parentElement;
-  if (profileTopAvatar && !profileTopAvatar.dataset.avatarInteractive) {
-    profileTopAvatar.dataset.avatarInteractive = '1';
-    profileTopAvatar.classList.remove('rounded-2xl');
-    profileTopAvatar.classList.add('rounded-full', 'relative', 'cursor-pointer');
-    profileTopAvatar.style.width = '72px';
-    profileTopAvatar.style.height = '72px';
-    profileTopAvatar.style.overflow = 'visible';
-    profileTopAvatar.title = 'اضغط لتغيير أو حذف الصورة';
-
-    const imgEl = profileTopAvatar.querySelector('[data-user-avatar-img]');
-    if (imgEl) imgEl.classList.add('rounded-full');
-
-    const badge = document.createElement('span');
-    badge.innerHTML = '📷';
-    badge.style.cssText =
-      'position:absolute; bottom:-2px; left:-2px; width:24px; height:24px; border-radius:9999px; ' +
-      'background:var(--accent); color:#fff; font-size:11px; display:flex; align-items:center; ' +
-      'justify-content:center; border:2px solid var(--bg-surface); pointer-events:none;';
-    profileTopAvatar.appendChild(badge);
-
-    const menu = document.createElement('div');
-    menu.id = 'avatarActionMenu';
-    menu.className = 'hidden surface-card rounded-xl p-1.5 shadow-xl space-y-1';
-    menu.style.cssText = 'position:absolute; top:78px; right:0; z-index:50; min-width:150px;';
-    menu.innerHTML = `
-      <button type="button" onclick="triggerAvatarFilePicker()" class="w-full text-right px-3 py-2 rounded-lg text-xs font-semibold hover:opacity-80 cursor-pointer elevated-box">
-        تغيير الصورة
-      </button>
-      <button type="button" onclick="resetCustomAvatar()" class="w-full text-right px-3 py-2 rounded-lg text-xs font-semibold text-rose-500 hover:bg-rose-500/10 cursor-pointer">
-        حذف الصورة
-      </button>
-    `;
-    profileTopAvatar.appendChild(menu);
-
-    profileTopAvatar.addEventListener('click', (e) => {
-      if (e.target.closest('#avatarActionMenu')) return;
-      menu.classList.toggle('hidden');
-    });
-
-    document.addEventListener('click', (e) => {
-      if (!profileTopAvatar.contains(e.target)) {
-        menu.classList.add('hidden');
-      }
-    });
-  }
-
-  const profileView = document.getElementById('view-profile');
-  if (!profileView) return;
-
-  let fileInput = document.getElementById('profileAvatarUpload');
-  if (!fileInput) {
-    fileInput = document.createElement('input');
-    fileInput.id = 'profileAvatarUpload';
-    fileInput.type = 'file';
-    fileInput.accept = 'image/*';
-    fileInput.className = 'hidden';
-    fileInput.addEventListener('change', handleAvatarFileUpload);
-    profileView.appendChild(fileInput);
-  }
-
-  const labels = Array.from(profileView.querySelectorAll('label, div, p, span'));
-  const targetLabel = labels.find(el => el.children.length === 0 && el.textContent.trim() === 'تغيير الصورة الشخصية');
-  if (targetLabel && !document.getElementById('injectedAvatarControls')) {
-    const controls = document.createElement('div');
-    controls.id = 'injectedAvatarControls';
-    controls.className = 'flex flex-wrap items-center gap-4 pt-2';
-    controls.innerHTML = `
-      <div onclick="triggerAvatarFilePicker()" title="اضغط لاختيار صورة" class="w-16 h-16 rounded-full subtle-box flex items-center justify-center overflow-hidden shrink-0 border cursor-pointer" style="border-color: var(--accent-border);">
-        <img data-user-avatar-img class="w-full h-full object-cover hidden" alt="الصورة الشخصية" />
-        <span data-user-avatar-fallback class="text-xl font-bold" style="color: var(--accent-text);">م</span>
-      </div>
-      <div class="flex flex-wrap items-center gap-2.5">
-        <button type="button" onclick="triggerAvatarFilePicker()" class="accent-btn px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold cursor-pointer">
-          تغيير الصورة
-        </button>
-        <button type="button" onclick="resetCustomAvatar()" class="elevated-box px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold text-rose-500 cursor-pointer">
-          حذف الصورة
-        </button>
-      </div>
-    `;
-    targetLabel.insertAdjacentElement('afterend', controls);
-  }
-}
-
 window.renderUserAvatars = renderUserAvatars;
 window.triggerAvatarFilePicker = triggerAvatarFilePicker;
 window.handleAvatarFileUpload = handleAvatarFileUpload;
-window.pickPresetAvatar = pickPresetAvatar;
-window.resetCustomAvatar = resetCustomAvatar;
 
 // ================= منطق المنصة والتخزين والاختبار وبنك الأخطاء =================
 let memoryFallbackState = null;
@@ -1057,10 +954,11 @@ function escapeHtml(str) {
 }
 
 function getAllLessons() {
+  const sd = getStudyData();
   return [
-    ...(STUDY_DATA.grammar || []),
-    ...(STUDY_DATA.reading || []),
-    ...(STUDY_DATA.listening || [])
+    ...(sd.grammar || []),
+    ...(sd.reading || []),
+    ...(sd.listening || [])
   ];
 }
 
@@ -1102,7 +1000,6 @@ function syncScreens() {
   const onboarding = document.getElementById('onboardingScreen');
   const mainApp = document.getElementById('mainApp');
   bindLogoutButtonEverywhere();
-  setupInteractiveAvatarUI();
   renderUserAvatars();
 
   if (forceAuthGateScreen) {
@@ -1222,39 +1119,24 @@ function calculateOverallProgress() {
 }
 
 function getTodayTasksByPlan() {
-  const grammar = STUDY_DATA.grammar || [];
-  const reading = STUDY_DATA.reading || [];
-  const listening = STUDY_DATA.listening || [];
+  const sd = getStudyData();
+  const grammar = sd.grammar || [];
+  const reading = sd.reading || [];
+  const listening = sd.listening || [];
   const plan = state.profile.plan || 'month';
 
   if (plan === 'week') {
-    return [
-      grammar[0],
-      grammar[1],
-      reading[0],
-      listening[0]
-    ].filter(Boolean);
+    return [grammar[0], grammar[1], reading[0], listening[0]].filter(Boolean);
   }
 
   if (plan === '15days') {
-    return [
-      grammar[0],
-      grammar[1],
-      reading[0],
-      reading[1],
-      listening[0]
-    ].filter(Boolean);
+    return [grammar[0], grammar[1], reading[0], reading[1], listening[0]].filter(Boolean);
   }
 
-  return [
-    grammar[0],
-    reading[0],
-    listening[0]
-  ].filter(Boolean);
+  return [grammar[0], reading[0], listening[0]].filter(Boolean);
 }
 
 function renderAllViews() {
-  setupInteractiveAvatarUI();
   renderUserAvatars();
   renderSidebarMeta();
   renderDashboard();
@@ -1275,8 +1157,8 @@ function renderSidebarMeta() {
 }
 
 function renderDashboard() {
-  const name = state.profile.name || 'بطل ستيب';
-  document.getElementById('greetingTitle').textContent = `مرحبا ${name}.`;
+  const name = (state.profile.name || '').trim();
+  document.getElementById('greetingTitle').textContent = name ? `مرحباً ${name}.` : 'مرحباً.';
 
   const activePlan = state.profile.plan || 'month';
   const planSubtitleEl = document.getElementById('activePlanSubtitle');
@@ -1399,8 +1281,18 @@ function renderPlanView() {
       : 'plan-tab-btn py-2.5 px-3 rounded-xl text-xs sm:text-sm font-medium subtle-box cursor-pointer transition text-center';
   });
 
-  const lessons = STUDY_DATA[activePlanSection] || [];
+  const sd = getStudyData();
+  const lessons = sd[activePlanSection] || [];
   const container = document.getElementById('planSectionList');
+
+  if (!lessons.length) {
+    container.innerHTML = `
+      <div class="surface-card rounded-2xl p-6 text-center space-y-2">
+        <div class="font-bold text-base">لا توجد دروس متاحة في هذا القسم حالياً</div>
+      </div>
+    `;
+    return;
+  }
 
   container.innerHTML = lessons.map((lesson, idx) => {
     const isExpanded = expandedLessonId === lesson.id;
@@ -2082,7 +1974,7 @@ function completePendingLessonFromSummary() {
 }
 
 function renderProfileView() {
-  const name = state.profile.name || 'بطل ستيب';
+  const name = (state.profile.name || '').trim() || 'مستخدم';
   const prog = calculateOverallProgress();
   const profileNameEl = document.getElementById('profileDisplayName');
   const profileBadgeEl = document.getElementById('profileAccountTypeBadge');
@@ -2111,7 +2003,6 @@ function renderProfileView() {
     planSelect.value = state.profile.plan || 'month';
   }
 
-  setupInteractiveAvatarUI();
   renderUserAvatars();
 }
 
@@ -2317,10 +2208,8 @@ document.addEventListener('DOMContentLoaded', async () => {
   document.getElementById('sidebarBackdrop').addEventListener('click', closeSidebar);
 
   applyAppearance();
-  setupInteractiveAvatarUI();
   renderUserAvatars();
   syncScreens();
   await initAuthAndCloudSync();
-  setupInteractiveAvatarUI();
   renderUserAvatars();
 });
