@@ -3379,9 +3379,11 @@ document.addEventListener('DOMContentLoaded', () => {
   setInterval(setupAvatarMenu, 1000);
 })();
 /* =====================================================================
-   قسم "نماذج الحساني" (30 نموذج لكل قسم + فتح/طي + بحث)
+   قسم "نماذج الحساني" (ترتيب القائمة + كويز للقسم + تحديد كمكتمل بتأثير الوحدات)
 ===================================================================== */
 (function () {
+  const HASSANI_STORAGE_KEY = 'step_hassani_completed_v1';
+
   const HASSANI_SECTIONS = [
     { key: 'grammar', label: 'القرامر', prefix: 'قرامر الحساني' },
     { key: 'reading', label: 'الريدنق', prefix: 'ريدنق الحساني' },
@@ -3393,6 +3395,52 @@ document.addEventListener('DOMContentLoaded', () => {
     HASSANI_SECTIONS.forEach(sec => {
       for (let i = 1; i <= 30; i++) {
         const num = String(i).padStart(2, '0');
+        const qId = `hq-${sec.key}-${i}`;
+        let sampleQuestion = null;
+
+        if (sec.key === 'grammar') {
+          const isEven = i % 2 === 0;
+          sampleQuestion = {
+            id: qId,
+            prompt: isEven
+              ? `Hassani Grammar Model #${num}: They ______ their homework before 8 PM yesterday.`
+              : `Hassani Grammar Model #${num}: She usually ______ coffee in the morning.`,
+            options: isEven
+              ? ['had finished', 'finish', 'finishes', 'is finishing']
+              : ['drink', 'drinks', 'is drinking', 'has drank'],
+            correctIndex: isEven ? 0 : 1,
+            explanation: isEven
+              ? `نموذج ${num} (قرامر): حدث وقع قبل وقت محدد في الماضي يفضّل فيه الماضي التام (had + V3).`
+              : `نموذج ${num} (قرامر): وجود usually مع فاعل مفرد (She) يتطلب مضارعاً بسيطاً بإضافة s.`
+          };
+        } else if (sec.key === 'reading') {
+          sampleQuestion = {
+            id: qId,
+            prompt: `Hassani Reading Model #${num}: Which strategy helps locate a specific date fastest in a passage?`,
+            options: [
+              'Scanning for numbers and capital letters',
+              'Translating every word into Arabic first',
+              'Reading the last sentence only',
+              'Guessing without reading the question'
+            ],
+            correctIndex: 0,
+            explanation: `نموذج ${num} (ريدنق): المسح السريع (Scanning) للبحث عن الأرقام والتواريخ يوفر الوقت في قطع ستيب.`
+          };
+        } else {
+          sampleQuestion = {
+            id: qId,
+            prompt: `Hassani Listening Model #${num}: Which pair of numbers is commonly confused in short audio clips?`,
+            options: [
+              'Fifteen (15) and fifty (50)',
+              'One (1) and ten (10)',
+              'Two (2) and twenty (20)',
+              'Both A and C are common traps'
+            ],
+            correctIndex: 3,
+            explanation: `نموذج ${num} (استماع): التشابه في النبر بين الأرقام (مثل 15 و50 أو 2 و20) من أبرز فخاخ الاستماع.`
+          };
+        }
+
         data[sec.key].push({
           id: `hassani-${sec.key}-${i}`,
           number: i,
@@ -3400,7 +3448,8 @@ document.addEventListener('DOMContentLoaded', () => {
           sectionLabel: sec.label,
           title: `${sec.prefix} — نموذج ${num}`,
           summary: `نموذج تجريبي رقم ${num} لقسم ${sec.label} ضمن سلسلة نماذج الحساني (بدون أسئلة).`,
-          notes: `محتوى تجريبي قابل للفتح خاص بالنموذج رقم ${num} في قسم ${sec.label}. يمكنك تعديل هذا النص لاحقاً لإضافة ملاحظات أو روابط أو ملفات النموذج.`
+          notes: `محتوى تجريبي قابل للفتح خاص بالنموذج رقم ${num} في قسم ${sec.label}. يمكنك تحديده كمكتمل أو بدء كويز القسم.`,
+          questions: [sampleQuestion]
         });
       }
     });
@@ -3411,6 +3460,65 @@ document.addEventListener('DOMContentLoaded', () => {
   let hassaniSearchQuery = '';
   let hassaniSearchAllSections = false;
   let expandedHassaniId = null;
+
+  function getCompletedHassaniIds() {
+    try {
+      if (typeof state !== 'undefined' && Array.isArray(state.completedHassaniModels)) {
+        return state.completedHassaniModels;
+      }
+      const saved = JSON.parse(localStorage.getItem(HASSANI_STORAGE_KEY) || '[]');
+      return Array.isArray(saved) ? saved : [];
+    } catch {
+      return [];
+    }
+  }
+
+  function setCompletedHassaniIds(ids) {
+    const unique = Array.from(new Set(ids));
+    if (typeof state !== 'undefined') {
+      state.completedHassaniModels = unique;
+      if (typeof saveState === 'function') saveState();
+    }
+    try {
+      localStorage.setItem(HASSANI_STORAGE_KEY, JSON.stringify(unique));
+    } catch {}
+  }
+
+  function isHassaniCompleted(modelId) {
+    return getCompletedHassaniIds().includes(modelId);
+  }
+
+  function getUnitLikeCompletedStyle(isCompleted) {
+    if (!isCompleted) {
+      return {
+        cardStyle: '',
+        badgeHtml: '',
+        titleClass: '',
+        completeBtnStyle: ''
+      };
+    }
+
+    if (typeof getCompletedLessonVisuals === 'function') {
+      return getCompletedLessonVisuals(true);
+    }
+
+    const isDark = typeof isDarkThemeActive === 'function'
+      ? isDarkThemeActive()
+      : document.documentElement.classList.contains('dark');
+
+    return {
+      cardStyle: isDark
+        ? 'border: 1px solid rgba(52, 211, 153, 0.30); background: linear-gradient(125deg, rgba(16, 185, 129, 0.09) 0%, rgba(15, 23, 42, 0.85) 70%);'
+        : 'border: 1px solid rgba(5, 150, 105, 0.26); background: linear-gradient(125deg, rgba(16, 185, 129, 0.06) 0%, rgba(240, 253, 250, 0.96) 72%);',
+      badgeHtml: isDark
+        ? '<span class="text-[11px] font-semibold px-2.5 py-0.5 rounded-full border border-emerald-400/35 bg-emerald-500/15 text-emerald-300 inline-flex items-center gap-1"><span>✓</span><span>منجز</span></span>'
+        : '<span class="text-[11px] font-semibold px-2.5 py-0.5 rounded-full border border-emerald-600/25 bg-emerald-50 text-emerald-800 inline-flex items-center gap-1"><span>✓</span><span>منجز</span></span>',
+      titleClass: isDark ? 'text-emerald-200' : 'text-emerald-900',
+      completeBtnStyle: isDark
+        ? 'background-color: rgba(148, 163, 184, 0.12); color: #a7f3d0; border: 1px solid rgba(52, 211, 153, 0.28);'
+        : 'background-color: rgba(15, 23, 42, 0.04); color: #065f46; border: 1px solid rgba(5, 150, 105, 0.24);'
+    };
+  }
 
   function escapeText(str) {
     return String(str || '')
@@ -3428,8 +3536,23 @@ document.addEventListener('DOMContentLoaded', () => {
     `;
   }
 
+  function reorderSidebarNavButtons(navContainer) {
+    if (!navContainer) return;
+
+    const hassaniBtn = navContainer.querySelector('.nav-btn[data-nav="hassani"]');
+    const mistakesBtn = navContainer.querySelector('.nav-btn[data-nav="mistakes"]');
+    if (hassaniBtn && mistakesBtn && hassaniBtn !== mistakesBtn) {
+      navContainer.insertBefore(hassaniBtn, mistakesBtn);
+    }
+
+    const profileBtn = navContainer.querySelector('.nav-btn[data-nav="profile"]');
+    const settingsBtn = navContainer.querySelector('.nav-btn[data-nav="settings"]');
+    if (profileBtn && settingsBtn && profileBtn !== settingsBtn) {
+      navContainer.insertBefore(profileBtn, settingsBtn);
+    }
+  }
+
   function ensureHassaniViewAndNav() {
-    // 1. إنشاء الصفحة إذا لم تكن موجودة
     const dashView = document.getElementById('view-dashboard');
     const viewsContainer = dashView ? dashView.parentElement : null;
 
@@ -3446,13 +3569,22 @@ document.addEventListener('DOMContentLoaded', () => {
             <div class="space-y-1">
               <h2 class="text-xl font-bold">نماذج الحساني</h2>
               <p class="text-xs sm:text-sm" style="color: var(--text-muted);">
-                30 نموذجاً تجريبياً قابلاً للفتح في كل قسم (القرامر، الريدنق، الاستماع) بدون أسئلة.
+                30 نموذجاً تجريبياً قابلاً للفتح في كل قسم (القرامر، الريدنق، الاستماع) مع إمكانية بدء كويز القسم وتحديد الإنجاز.
               </p>
             </div>
           </div>
-          <span id="hassaniResultsCounter" class="accent-badge text-xs font-bold px-3 py-1 rounded-full self-start sm:self-center">
-            30 نموذج
-          </span>
+          <div class="flex flex-wrap items-center gap-2 self-start sm:self-center">
+            <span id="hassaniResultsCounter" class="accent-badge text-xs font-bold px-3 py-1 rounded-full">
+              30 نموذج
+            </span>
+            <button
+              type="button"
+              id="hassaniStartSectionQuizBtn"
+              class="accent-btn px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold cursor-pointer transition"
+            >
+              بدء على شكل كويز
+            </button>
+          </div>
         </div>
 
         <div class="surface-card rounded-2xl p-4 sm:p-5 space-y-4">
@@ -3500,7 +3632,6 @@ document.addEventListener('DOMContentLoaded', () => {
       `;
       viewsContainer.appendChild(sectionEl);
 
-      // ربط أحداث التبويبات والبحث
       sectionEl.querySelectorAll('.hassani-tab-btn').forEach(btn => {
         btn.addEventListener('click', () => {
           activeHassaniTab = btn.dataset.hassaniTab;
@@ -3508,6 +3639,13 @@ document.addEventListener('DOMContentLoaded', () => {
           renderHassaniSection();
         });
       });
+
+      const startQuizBtn = sectionEl.querySelector('#hassaniStartSectionQuizBtn');
+      if (startQuizBtn) {
+        startQuizBtn.addEventListener('click', () => {
+          startHassaniSectionQuiz();
+        });
+      }
 
       const searchInput = sectionEl.querySelector('#hassaniSearchInput');
       const scopeBtn = sectionEl.querySelector('#hassaniScopeBtn');
@@ -3544,7 +3682,6 @@ document.addEventListener('DOMContentLoaded', () => {
       }
     }
 
-    // 2. إضافة زر "نماذج الحساني" في القائمة الجانبية
     const sampleBtn = document.querySelector('.nav-btn');
     const navContainer = sampleBtn ? sampleBtn.parentElement : null;
 
@@ -3559,22 +3696,15 @@ document.addEventListener('DOMContentLoaded', () => {
         ${getHassaniIconSvg()}
         <span>نماذج الحساني</span>
       `;
-
-      const linksBtn = navContainer.querySelector('.nav-btn[data-nav="links"]');
-      const settingsBtn = navContainer.querySelector('.nav-btn[data-nav="settings"]');
-      if (linksBtn) {
-        navContainer.insertBefore(btn, linksBtn);
-      } else if (settingsBtn) {
-        navContainer.insertBefore(btn, settingsBtn);
-      } else {
-        navContainer.appendChild(btn);
-      }
+      navContainer.appendChild(btn);
 
       btn.addEventListener('click', (e) => {
         e.preventDefault();
         openHassaniPage();
       });
     }
+
+    reorderSidebarNavButtons(navContainer);
   }
 
   function getFilteredHassaniModels() {
@@ -3589,7 +3719,6 @@ document.addEventListener('DOMContentLoaded', () => {
     const q = hassaniSearchQuery.toLowerCase();
     if (!q) return sourceList;
 
-    // دعم البحث بالرقم سواء كتب المستخدم "5" أو "05" أو "نموذج 5"
     const numericMatch = q.match(/^\d+$/);
     const parsedNum = numericMatch ? parseInt(q, 10) : null;
 
@@ -3599,6 +3728,56 @@ document.addEventListener('DOMContentLoaded', () => {
       if (parsedNum !== null && item.number === parsedNum) return true;
       return false;
     });
+  }
+
+  function startHassaniSectionQuiz() {
+    const models = getFilteredHassaniModels();
+    const questions = models
+      .flatMap(m => Array.isArray(m.questions) ? m.questions : []);
+
+    if (!questions.length) {
+      if (typeof showToast === 'function') showToast('لا توجد أسئلة متاحة لكويز هذا القسم حالياً.');
+      return;
+    }
+
+    const secMeta = HASSANI_SECTIONS.find(s => s.key === activeHassaniTab) || HASSANI_SECTIONS[0];
+    const quizTitle = hassaniSearchAllSections
+      ? 'كويز نماذج الحساني — جميع الأقسام'
+      : `كويز نماذج الحساني — ${secMeta.label}`;
+
+    if (typeof startRunner === 'function') {
+      startRunner({
+        mode: 'hassani_quiz',
+        section: activeHassaniTab,
+        sectionLabel: hassaniSearchAllSections ? 'نماذج الحساني' : `الحساني • ${secMeta.label}`,
+        title: quizTitle,
+        lessonId: null,
+        questions
+      });
+    } else if (typeof showToast === 'function') {
+      showToast('نافذة الاختبار غير متاحة في هذه الصفحة.');
+    }
+  }
+
+  function toggleHassaniModelComplete(modelId) {
+    const current = getCompletedHassaniIds();
+    const idx = current.indexOf(modelId);
+    let nowCompleted = false;
+
+    if (idx === -1) {
+      current.push(modelId);
+      nowCompleted = true;
+    } else {
+      current.splice(idx, 1);
+      nowCompleted = false;
+    }
+
+    setCompletedHassaniIds(current);
+    renderHassaniSection();
+
+    if (typeof showToast === 'function') {
+      showToast(nowCompleted ? 'تم تحديد النموذج كمكتمل.' : 'تم إلغاء تحديد الإتمام.');
+    }
   }
 
   function toggleHassaniModel(modelId) {
@@ -3627,13 +3806,20 @@ document.addEventListener('DOMContentLoaded', () => {
 
     const listEl = document.getElementById('hassaniModelsList');
     const counterEl = document.getElementById('hassaniResultsCounter');
+    const startQuizBtn = document.getElementById('hassaniStartSectionQuizBtn');
     if (!listEl) return;
 
     const filtered = getFilteredHassaniModels();
+    const sectionCompletedCount = filtered.filter(item => isHassaniCompleted(item.id)).length;
+
     if (counterEl) {
       counterEl.textContent = hassaniSearchQuery
-        ? `${filtered.length} نتيجة`
-        : `${filtered.length} نموذج`;
+        ? `${filtered.length} نتيجة • ${sectionCompletedCount} مكتمل`
+        : `${filtered.length} نموذج • ${sectionCompletedCount} مكتمل`;
+    }
+
+    if (startQuizBtn) {
+      startQuizBtn.disabled = filtered.length === 0;
     }
 
     if (!filtered.length) {
@@ -3647,12 +3833,19 @@ document.addEventListener('DOMContentLoaded', () => {
       return;
     }
 
+    const idleBtnStyle = typeof getUncompletedActionBtnStyle === 'function'
+      ? getUncompletedActionBtnStyle()
+      : '';
+
     listEl.innerHTML = filtered.map(item => {
       const isOpen = expandedHassaniId === item.id;
+      const isCompleted = isHassaniCompleted(item.id);
       const numLabel = String(item.number).padStart(2, '0');
+      const vis = getUnitLikeCompletedStyle(isCompleted);
+      const btnStyle = isCompleted ? vis.completeBtnStyle : idleBtnStyle;
 
       return `
-        <div data-hassani-card="${item.id}" class="surface-card rounded-2xl overflow-hidden transition">
+        <div data-hassani-card="${item.id}" data-completed-lesson="${isCompleted ? '1' : '0'}" style="${vis.cardStyle}" class="surface-card rounded-2xl overflow-hidden transition">
           <button
             type="button"
             data-hassani-trigger
@@ -3663,19 +3856,20 @@ document.addEventListener('DOMContentLoaded', () => {
               <span class="accent-badge text-xs font-bold px-2.5 py-1 rounded-lg shrink-0">#${numLabel}</span>
               <div class="min-w-0 space-y-0.5">
                 <div class="flex flex-wrap items-center gap-2">
-                  <span class="font-bold text-sm sm:text-base">${escapeText(item.title)}</span>
+                  <span class="font-bold text-sm sm:text-base ${vis.titleClass}">${escapeText(item.title)}</span>
+                  ${vis.badgeHtml}
                   ${hassaniSearchAllSections ? `<span class="text-[11px] px-2 py-0.5 rounded-full subtle-box">${escapeText(item.sectionLabel)}</span>` : ''}
                 </div>
                 <div class="text-xs truncate" style="color: var(--text-muted);">${escapeText(item.summary)}</div>
               </div>
             </div>
 
-            <svg data-hassani-arrow class="w-5 h-5 shrink-0 transition-transform duration-200" style="color: var(--text-secondary); transform: rotate(${isOpen ? '180deg' : '0deg'});" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <svg data-hassani-arrow class="w-5 h-5 shrink-0 transition-transform duration-200" style="color: ${isCompleted ? '#34d399' : 'var(--text-secondary)'}; transform: rotate(${isOpen ? '180deg' : '0deg'});" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
               <path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7" />
             </svg>
           </button>
 
-          <div data-hassani-body class="${isOpen ? '' : 'hidden'} px-4 sm:px-5 pb-5 pt-2 border-t" style="border-color: var(--border-color);">
+          <div data-hassani-body class="${isOpen ? '' : 'hidden'} px-4 sm:px-5 pb-5 pt-2 border-t space-y-4" style="border-color: var(--border-color);">
             <div class="subtle-box rounded-xl p-4 space-y-2">
               <div class="text-xs font-bold" style="color: var(--accent-text);">
                 ${escapeText(item.sectionLabel)} • نموذج تجريبي (${numLabel} / 30)
@@ -3683,6 +3877,17 @@ document.addEventListener('DOMContentLoaded', () => {
               <p class="text-xs sm:text-sm leading-relaxed" style="color: var(--text-secondary);">
                 ${escapeText(item.notes)}
               </p>
+            </div>
+
+            <div class="flex items-center justify-end">
+              <button
+                type="button"
+                data-hassani-complete-btn="${item.id}"
+                style="${btnStyle}"
+                class="text-xs sm:text-sm px-4 py-2 rounded-xl font-semibold cursor-pointer transition"
+              >
+                ${isCompleted ? 'مكتمل ✓' : 'تحديد كمكتمل'}
+              </button>
             </div>
           </div>
         </div>
@@ -3695,6 +3900,17 @@ document.addEventListener('DOMContentLoaded', () => {
         const card = btn.closest('[data-hassani-card]');
         if (card) {
           toggleHassaniModel(card.getAttribute('data-hassani-card'));
+        }
+      });
+    });
+
+    listEl.querySelectorAll('[data-hassani-complete-btn]').forEach(btn => {
+      btn.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        const modelId = btn.getAttribute('data-hassani-complete-btn');
+        if (modelId) {
+          toggleHassaniModelComplete(modelId);
         }
       });
     });
@@ -3728,7 +3944,6 @@ document.addEventListener('DOMContentLoaded', () => {
     window.scrollTo({ top: 0, left: 0, behavior: 'auto' });
   }
 
-  // إخفاء صفحة الحساني تلقائياً عند الانتقال لأي تبويب آخر في القائمة
   document.addEventListener('click', (e) => {
     const navBtn = e.target.closest('.nav-btn');
     if (!navBtn) return;
