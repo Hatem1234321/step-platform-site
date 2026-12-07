@@ -3964,3 +3964,252 @@ document.addEventListener('DOMContentLoaded', () => {
     renderHassaniSection();
   }
 })();
+/* =====================================================================
+   تغيير أو حذف صورة الملف الشخصي عند الضغط عليها (متوافق مع HTML)
+===================================================================== */
+(function () {
+  const AVATAR_KEY = 'step_profile_avatar_v2';
+  let menuOpen = false;
+
+  function getSavedAvatar() {
+    if (typeof state !== 'undefined' && state && state.profile && typeof state.profile.avatar === 'string' && state.profile.avatar) {
+      return state.profile.avatar;
+    }
+    try {
+      return localStorage.getItem(AVATAR_KEY) || '';
+    } catch {
+      return '';
+    }
+  }
+
+  function saveAvatarValue(dataUrl) {
+    if (typeof state !== 'undefined') {
+      state.profile = state.profile || {};
+      state.profile.avatar = dataUrl || '';
+    }
+    try {
+      if (dataUrl) {
+        localStorage.setItem(AVATAR_KEY, dataUrl);
+      } else {
+        localStorage.removeItem(AVATAR_KEY);
+      }
+    } catch {}
+    if (typeof saveState === 'function') {
+      saveState();
+    }
+  }
+
+  function refreshAllAvatarElements(dataUrl) {
+    const fallbackLetter = (
+      (typeof state !== 'undefined' && state && state.profile && state.profile.name) ||
+      document.getElementById('profileDisplayName')?.textContent ||
+      'م'
+    ).trim().charAt(0).toUpperCase() || 'م';
+
+    document.querySelectorAll('[data-user-avatar-img]').forEach(img => {
+      if (dataUrl) {
+        img.src = dataUrl;
+        img.classList.remove('hidden');
+        img.style.display = 'block';
+      } else {
+        img.removeAttribute('src');
+        img.classList.add('hidden');
+        img.style.display = 'none';
+      }
+    });
+
+    document.querySelectorAll('[data-user-avatar-fallback]').forEach(el => {
+      el.textContent = fallbackLetter;
+      el.classList.toggle('hidden', Boolean(dataUrl));
+      el.style.display = dataUrl ? 'none' : 'flex';
+    });
+
+    const delBtn = document.getElementById('avatarMenuDeleteBtn');
+    if (delBtn) {
+      delBtn.style.display = dataUrl ? 'block' : 'none';
+    }
+  }
+
+  function openAvatarChooser() {
+    let input = document.getElementById('profileAvatarUpload');
+    if (!input) {
+      input = document.createElement('input');
+      input.type = 'file';
+      input.id = 'profileAvatarUpload';
+      input.accept = 'image/*';
+      input.className = 'hidden';
+      document.body.appendChild(input);
+    }
+
+    input.onchange = (e) => {
+      const file = e.target.files && e.target.files[0];
+      if (!file) return;
+
+      if (!file.type || !file.type.startsWith('image/')) {
+        if (typeof showToast === 'function') showToast('اختر ملف صورة صالح.');
+        e.target.value = '';
+        return;
+      }
+
+      const reader = new FileReader();
+      reader.onload = () => {
+        const result = typeof reader.result === 'string' ? reader.result : '';
+        if (!result) return;
+        saveAvatarValue(result);
+        refreshAllAvatarElements(result);
+        menuOpen = false;
+        const menu = document.getElementById('avatarActionDropdown');
+        if (menu) menu.style.display = 'none';
+        if (typeof showToast === 'function') showToast('تم تغيير الصورة الشخصية.');
+      };
+      reader.readAsDataURL(file);
+      e.target.value = '';
+    };
+
+    input.click();
+  }
+
+  // توفير الدوال في النطاق العام تحسباً لأي استدعاء مباشر من onclick في HTML
+  window.triggerAvatarFilePicker = openAvatarChooser;
+  window.handleAvatarFileUpload = function (e) {
+    const file = e?.target?.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = typeof reader.result === 'string' ? reader.result : '';
+      if (!result) return;
+      saveAvatarValue(result);
+      refreshAllAvatarElements(result);
+      if (typeof showToast === 'function') showToast('تم تغيير الصورة الشخصية.');
+    };
+    reader.readAsDataURL(file);
+    if (e.target) e.target.value = '';
+  };
+
+  function bindProfileAvatarMenu() {
+    const profileView = document.getElementById('view-profile');
+    if (!profileView) return;
+
+    const avatarBtn = profileView.querySelector('button[aria-label="تغيير الصورة الشخصية"], button[title*="الصورة الشخصية"]');
+    if (!avatarBtn) return;
+
+    // إزالة onclick القديم حتى لا يفتح نافذة الملفات مباشرة قبل إظهار القائمة
+    if (avatarBtn.hasAttribute('onclick')) {
+      avatarBtn.removeAttribute('onclick');
+    }
+
+    const parentBox = avatarBtn.parentElement;
+    if (!parentBox) return;
+
+    if (getComputedStyle(parentBox).position === 'static') {
+      parentBox.style.position = 'relative';
+    }
+
+    let menu = document.getElementById('avatarActionDropdown');
+    if (!menu) {
+      menu = document.createElement('div');
+      menu.id = 'avatarActionDropdown';
+      menu.style.cssText = `
+        position: absolute;
+        top: calc(100% + 8px);
+        right: 0;
+        min-width: 165px;
+        padding: 6px;
+        border-radius: 12px;
+        background: #111827;
+        color: #f8fafc;
+        border: 1px solid rgba(148, 163, 184, 0.35);
+        box-shadow: 0 14px 30px rgba(0, 0, 0, 0.5);
+        display: none;
+        z-index: 9999;
+      `;
+
+      const changeBtn = document.createElement('button');
+      changeBtn.type = 'button';
+      changeBtn.textContent = 'تغيير صورة';
+      changeBtn.style.cssText = `
+        width: 100%;
+        text-align: right;
+        padding: 9px 12px;
+        border-radius: 8px;
+        font-size: 13px;
+        font-weight: 700;
+        background: transparent;
+        color: #f8fafc;
+        border: none;
+        cursor: pointer;
+        display: block;
+      `;
+      changeBtn.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        menuOpen = false;
+        menu.style.display = 'none';
+        openAvatarChooser();
+      });
+
+      const deleteBtn = document.createElement('button');
+      deleteBtn.type = 'button';
+      deleteBtn.id = 'avatarMenuDeleteBtn';
+      deleteBtn.textContent = 'حذف الصورة';
+      deleteBtn.style.cssText = `
+        width: 100%;
+        text-align: right;
+        padding: 9px 12px;
+        border-radius: 8px;
+        font-size: 13px;
+        font-weight: 700;
+        background: transparent;
+        color: #f87171;
+        border: none;
+        cursor: pointer;
+        display: none;
+        margin-top: 2px;
+      `;
+      deleteBtn.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        saveAvatarValue('');
+        refreshAllAvatarElements('');
+        menuOpen = false;
+        menu.style.display = 'none';
+        if (typeof showToast === 'function') showToast('تم حذف الصورة الشخصية.');
+      });
+
+      menu.appendChild(changeBtn);
+      menu.appendChild(deleteBtn);
+      parentBox.appendChild(menu);
+
+      avatarBtn.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        menuOpen = !menuOpen;
+        const currentImg = getSavedAvatar();
+        deleteBtn.style.display = currentImg ? 'block' : 'none';
+        menu.style.display = menuOpen ? 'block' : 'none';
+      });
+
+      document.addEventListener('click', (e) => {
+        if (menuOpen && !parentBox.contains(e.target)) {
+          menuOpen = false;
+          menu.style.display = 'none';
+        }
+      });
+    }
+
+    const saved = getSavedAvatar();
+    if (saved && typeof state !== 'undefined' && state && state.profile && !state.profile.avatar) {
+      state.profile.avatar = saved;
+    }
+    refreshAllAvatarElements(saved);
+  }
+
+  document.addEventListener('DOMContentLoaded', () => {
+    bindProfileAvatarMenu();
+    setTimeout(bindProfileAvatarMenu, 300);
+  });
+
+  if (document.readyState === 'interactive' || document.readyState === 'complete') {
+    bindProfileAvatarMenu();
+  }
+})();
