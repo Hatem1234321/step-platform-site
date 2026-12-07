@@ -85,13 +85,30 @@
     <span class="text-xs" style="color: var(--text-muted);">أو</span>
   </div>
 
+</form>
+
+  <div class="relative py-1 text-center">
+    <span class="text-xs" style="color: var(--text-muted);">أو</span>
+  </div>
+
+  <!-- ضع كود زر Google الأبيض هنا -->
   <button
     type="button"
     id="google-login-btn"
-    class="w-full subtle-box py-2.5 px-4 rounded-xl text-sm font-bold cursor-pointer"
+    style="background-color: #ffffff !important; color: #1f2937 !important; border: 1px solid #dadce0 !important;"
+    class="w-full py-2.5 px-4 rounded-xl text-sm font-bold cursor-pointer flex items-center justify-center gap-2.5 transition hover:bg-gray-50"
   >
-    دخول عبر Google
+    ...
   </button>
+
+  <button
+    type="button"
+    onclick="proceedToProfileSetup()"
+    class="w-full subtle-box py-2.5 px-4 rounded-xl text-xs font-semibold cursor-pointer"
+  >
+    متابعة كزائر بدون حساب
+  </button>
+</div>
 
   <button
     type="button"
