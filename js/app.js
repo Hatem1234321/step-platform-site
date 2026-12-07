@@ -1,11 +1,52 @@
 // ================= إعدادات Supabase والمصادقة =================
-const SUPABASE_URL = 'ضع_هنا_Project_URL';
-const SUPABASE_ANON_KEY = 'ضع_هنا_المفتاح_العام';
-
-window.sbClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+const SUPABASE_URL = 'https://tucbszsepxqcfpmhymnw.supabase.co/rest/v1/';
+const SUPABASE_ANON_KEY = 'sb_publishable_5JWAuDLjBkpvsefbZxeR7A_8UqpsYeV';
 
 const LOCAL_PROGRESS_KEY = 'step_platform_local_progress';
+const STORAGE_KEY = 'step_study_platform_v2';
+const DEFAULT_ACCENT_COLOR = '#375b9a';
+
+let sbClient = null;
 let currentUser = null;
+let isSyncingFromCloud = false;
+let cloudSyncTimer = null;
+
+if (window.supabase && typeof window.supabase.createClient === 'function') {
+  sbClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+  window.sbClient = sbClient;
+}
+
+function sanitizeStateObject(rawState) {
+  const def = getDefaultState();
+  const parsed = rawState && typeof rawState === 'object' ? rawState : {};
+  const mergedAppearance = { ...def.appearance, ...(parsed.appearance || {}) };
+
+  const normalizedOld = String(mergedAppearance.accent || '').toLowerCase();
+  if (
+    !normalizedOld ||
+    normalizedOld === '#0f766e' ||
+    normalizedOld === '#1e3a5f' ||
+    normalizedOld === '#182f57'
+  ) {
+    mergedAppearance.accent = DEFAULT_ACCENT_COLOR;
+  }
+
+  return {
+    ...def,
+    ...parsed,
+    onboarded: Boolean(parsed.onboarded),
+    profile: { ...def.profile, ...(parsed.profile || {}) },
+    appearance: mergedAppearance,
+    completedLessons: Array.isArray(parsed.completedLessons) ? parsed.completedLessons : [],
+    completedQuizzes: Array.isArray(parsed.completedQuizzes) ? parsed.completedQuizzes : [],
+    listenedLessons: Array.isArray(parsed.listenedLessons) ? parsed.listenedLessons : [],
+    mistakes: {
+      grammar: Array.isArray(parsed.mistakes?.grammar) ? parsed.mistakes.grammar : [],
+      reading: Array.isArray(parsed.mistakes?.reading) ? parsed.mistakes.reading : [],
+      listening: Array.isArray(parsed.mistakes?.listening) ? parsed.mistakes.listening : []
+    }
+  };
+}
 
 function getLocalProgress() {
   try {
@@ -16,15 +57,19 @@ function getLocalProgress() {
 }
 
 function setLocalProgress(progressData) {
-  localStorage.setItem(LOCAL_PROGRESS_KEY, JSON.stringify(progressData));
+  try {
+    localStorage.setItem(LOCAL_PROGRESS_KEY, JSON.stringify(progressData || {}));
+  } catch {
+    // تجاهل خطأ التخزين في التصفح الخاص
+  }
 }
 
 async function saveProgressToCloud(progressData) {
   setLocalProgress(progressData);
 
-  if (!currentUser) return;
+  if (!sbClient || !currentUser || isSyncingFromCloud) return;
 
-  const { error } = await window.sbClient
+  const { error } = await sbClient
     .from('user_progress')
     .upsert(
       {
@@ -40,8 +85,20 @@ async function saveProgressToCloud(progressData) {
   }
 }
 
+function scheduleCloudSave(progressData) {
+  setLocalProgress(progressData);
+  if (!sbClient || !currentUser || isSyncingFromCloud) return;
+
+  clearTimeout(cloudSyncTimer);
+  cloudSyncTimer = setTimeout(() => {
+    saveProgressToCloud(progressData);
+  }, 250);
+}
+
 async function loadCloudProgress(userId) {
-  const { data, error } = await window.sbClient
+  if (!sbClient || !userId) return null;
+
+  const { data, error } = await sbClient
     .from('user_progress')
     .select('data')
     .eq('user_id', userId)
@@ -49,16 +106,58 @@ async function loadCloudProgress(userId) {
 
   if (error) {
     console.error('خطأ أثناء جلب التقدم من Supabase:', error.message);
-    return getLocalProgress();
+    return null;
   }
 
-  return data?.data && Object.keys(data.data).length > 0
-    ? data.data
-    : getLocalProgress();
+  if (data && data.data && typeof data.data === 'object' && Object.keys(data.data).length > 0) {
+    return data.data;
+  }
+
+  return null;
+}
+
+async function applyCloudProgressToPlatform(user) {
+  if (!user || !sbClient) return;
+
+  isSyncingFromCloud = true;
+  try {
+    const cloudRaw = await loadCloudProgress(user.id);
+
+    if (cloudRaw) {
+      const normalizedCloud = sanitizeStateObject(cloudRaw);
+      state = normalizedCloud;
+      memoryFallbackState = JSON.parse(JSON.stringify(state));
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+      } catch {}
+      setLocalProgress(state);
+      applyAppearance();
+      syncScreens();
+    } else if (state && (state.onboarded || state.completedLessons.length || state.completedQuizzes.length)) {
+      isSyncingFromCloud = false;
+      await saveProgressToCloud(state);
+    }
+  } finally {
+    isSyncingFromCloud = false;
+  }
+}
+
+async function syncProgressNow() {
+  if (!currentUser) {
+    showToast('سجّل دخولك بحساب Google أولاً للمزامنة السحابية.');
+    return;
+  }
+  await saveProgressToCloud(state);
+  showToast('تمت مزامنة تقدمك مع السحابة.');
 }
 
 async function signInWithGoogle() {
-  const { error } = await window.sbClient.auth.signInWithOAuth({
+  if (!sbClient) {
+    showToast('مكتبة Supabase غير متاحة حالياً.');
+    return;
+  }
+
+  const { error } = await sbClient.auth.signInWithOAuth({
     provider: 'google',
     options: {
       redirectTo: window.location.href.split('#')[0].split('?')[0]
@@ -67,13 +166,19 @@ async function signInWithGoogle() {
 
   if (error) {
     console.error('فشل تسجيل الدخول عبر Google:', error.message);
+    showToast('تعذر بدء تسجيل الدخول عبر Google.');
   }
 }
 
 async function signOutUser() {
-  const { error } = await window.sbClient.auth.signOut();
+  if (!sbClient) return;
+
+  const { error } = await sbClient.auth.signOut();
   if (error) {
     console.error('فشل تسجيل الخروج:', error.message);
+    showToast('تعذر تسجيل الخروج.');
+  } else {
+    showToast('تم تسجيل الخروج؛ بياناتك المحلية محفوظة على الجهاز.');
   }
 }
 
@@ -95,35 +200,37 @@ function updateAuthUI(user) {
   }
 }
 
-document.addEventListener('DOMContentLoaded', async () => {
+async function initAuthAndCloudSync() {
   document.getElementById('google-login-btn')?.addEventListener('click', signInWithGoogle);
   document.getElementById('logout-btn')?.addEventListener('click', signOutUser);
 
-  const { data: { session } } = await window.sbClient.auth.getSession();
+  if (!sbClient) {
+    updateAuthUI(null);
+    return;
+  }
+
+  const { data: { session } } = await sbClient.auth.getSession();
   currentUser = session?.user || null;
   updateAuthUI(currentUser);
 
   if (currentUser) {
-    const cloudData = await loadCloudProgress(currentUser.id);
-    setLocalProgress(cloudData);
+    await applyCloudProgressToPlatform(currentUser);
   }
 
-  window.sbClient.auth.onAuthStateChange(async (_event, newSession) => {
+  sbClient.auth.onAuthStateChange(async (_event, newSession) => {
     currentUser = newSession?.user || null;
     updateAuthUI(currentUser);
 
     if (currentUser) {
-      const syncedData = await loadCloudProgress(currentUser.id);
-      setLocalProgress(syncedData);
+      await applyCloudProgressToPlatform(currentUser);
     }
   });
-});
+}
 // ===============================================================
+
 /* =====================================================================
    منطق المنصة والتخزين المحلي والاختبار المستقل وبنك الأخطاء
 ===================================================================== */
-const STORAGE_KEY = 'step_study_platform_v2';
-const DEFAULT_ACCENT_COLOR = '#375b9a';
 let memoryFallbackState = null;
 
 function getDefaultState() {
@@ -141,6 +248,17 @@ function getDefaultState() {
       listening: []
     }
   };
+}
+
+function loadState() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY) || memoryFallbackState;
+    if (!raw) return getDefaultState();
+    const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
+    return sanitizeStateObject(parsed);
+  } catch (e) {
+    return getDefaultState();
+  }
 }
 
 let state = loadState();
@@ -172,50 +290,15 @@ function resetScrollToTop() {
   if (sidebar) sidebar.scrollTop = 0;
 }
 
-function loadState() {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY) || memoryFallbackState;
-    if (!raw) return getDefaultState();
-    const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
-    const def = getDefaultState();
-    const mergedAppearance = { ...def.appearance, ...(parsed.appearance || {}) };
-
-    const normalizedOld = String(mergedAppearance.accent || '').toLowerCase();
-    if (
-      !normalizedOld ||
-      normalizedOld === '#0f766e' ||
-      normalizedOld === '#1e3a5f' ||
-      normalizedOld === '#182f57'
-    ) {
-      mergedAppearance.accent = DEFAULT_ACCENT_COLOR;
-    }
-
-    return {
-      ...def,
-      ...parsed,
-      onboarded: Boolean(parsed.onboarded),
-      profile: { ...def.profile, ...(parsed.profile || {}) },
-      appearance: mergedAppearance,
-      completedLessons: Array.isArray(parsed.completedLessons) ? parsed.completedLessons : [],
-      completedQuizzes: Array.isArray(parsed.completedQuizzes) ? parsed.completedQuizzes : [],
-      listenedLessons: Array.isArray(parsed.listenedLessons) ? parsed.listenedLessons : [],
-      mistakes: {
-        grammar: Array.isArray(parsed.mistakes?.grammar) ? parsed.mistakes.grammar : [],
-        reading: Array.isArray(parsed.mistakes?.reading) ? parsed.mistakes.reading : [],
-        listening: Array.isArray(parsed.mistakes?.listening) ? parsed.mistakes.listening : []
-      }
-    };
-  } catch (e) {
-    return getDefaultState();
-  }
-}
-
 function saveState() {
   memoryFallbackState = JSON.parse(JSON.stringify(state));
+  setLocalProgress(state);
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    scheduleCloudSave(state);
     return true;
   } catch (e) {
+    scheduleCloudSave(state);
     showToast('تعذر الحفظ الدائم في المتصفح؛ تأكد أنك لست في التصفح الخاص.');
     return false;
   }
@@ -232,8 +315,8 @@ function generateVerificationCode() {
 
 /* =====================================================================
    الثيم: ألوان مبنية من لون المنصة (#375b9a) + أزرار مسطحة + فيد خلفية
-   - كل الألوان تُحسب من نفس درجة اللون (Hue) فتكون متناسقة
-   - التطبيق عبر متغيرات CSS وورقة أنماط واحدة (بدون المرور على العناصر)
+- كل الألوان تُحسب من نفس درجة اللون (Hue) فتكون متناسقة
+- التطبيق عبر متغيرات CSS وورقة أنماط واحدة (بدون المرور على العناصر)
 ===================================================================== */
 function isDarkThemeActive() {
   return state.appearance.mode !== 'light';
@@ -444,7 +527,6 @@ function applySectionFade() {
   root.setProperty('--soft', p.soft);
   root.setProperty('--soft-border', p.softBorder);
 
-  // للتوافق مع الأسماء القديمة المستخدمة في النوافذ
   root.setProperty('--fade-card-bg', p.cardBg);
   root.setProperty('--fade-subtle-bg', p.subtleBg);
   root.setProperty('--fade-border', p.border);
@@ -628,6 +710,7 @@ function syncScreens() {
     mountCleanFooterInsideContentArea();
     renderAll();
   }
+  updateAuthUI(currentUser);
   resetScrollToTop();
 }
 
@@ -2308,19 +2391,8 @@ function importProgressFromInput(inputId) {
       throw new Error('Invalid payload');
     }
 
-    const def = getDefaultState();
-    state = {
-      ...def,
-      ...decoded.state,
-      onboarded: true,
-      profile: { ...def.profile, ...decoded.state.profile },
-      appearance: { ...def.appearance, ...(decoded.state.appearance || {}) },
-      mistakes: {
-        grammar: Array.isArray(decoded.state.mistakes?.grammar) ? decoded.state.mistakes.grammar : [],
-        reading: Array.isArray(decoded.state.mistakes?.reading) ? decoded.state.mistakes.reading : [],
-        listening: Array.isArray(decoded.state.mistakes?.listening) ? decoded.state.mistakes.listening : []
-      }
-    };
+    state = sanitizeStateObject(decoded.state);
+    state.onboarded = true;
 
     saveState();
     applyAppearance();
@@ -2414,6 +2486,7 @@ document.addEventListener('DOMContentLoaded', () => {
   applyAppearance();
   applyPlanToUnitsAndSections(state.profile.plan || 'month');
   syncScreens();
+  initAuthAndCloudSync();
 
   const onboardingForm = document.getElementById('onboardingForm');
   if (onboardingForm) {
