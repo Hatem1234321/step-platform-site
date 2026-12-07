@@ -914,8 +914,66 @@ function setAccentColor(hex) {
 }
 
 /* =====================================================================
-   التنقل والقوائم (اختبارات محاكية + روابط تهمك فوق الإعدادات) + BETA
+   التنقل والقوائم (ترتيب نظيف: بنك الأخطاء فوق روابط تهمك + الصفحة الشخصية فوق الإعدادات)
 ===================================================================== */
+const CLEAN_SIDEBAR_ORDER = [
+  'dashboard',
+  'plan',
+  'hassani',
+  'mocks',
+  'mistakes',
+  'links',
+  'profile',
+  'settings'
+];
+
+let isOrderingSidebar = false;
+
+function orderSidebarCleanly(navContainer) {
+  if (isOrderingSidebar) return;
+  const sampleBtn = document.querySelector('.nav-btn');
+  const nav = navContainer || (sampleBtn ? sampleBtn.parentElement : null);
+  if (!nav) return;
+
+  isOrderingSidebar = true;
+  try {
+    const existingButtons = Array.from(nav.querySelectorAll('.nav-btn'));
+    const byKey = new Map();
+    existingButtons.forEach(btn => {
+      const k = btn.dataset.nav;
+      if (k && !byKey.has(k)) {
+        byKey.set(k, btn);
+      }
+    });
+
+    const targetList = [];
+    CLEAN_SIDEBAR_ORDER.forEach(k => {
+      if (byKey.has(k)) {
+        targetList.push(byKey.get(k));
+        byKey.delete(k);
+      }
+    });
+    existingButtons.forEach(btn => {
+      if (byKey.has(btn.dataset.nav)) {
+        targetList.push(btn);
+        byKey.delete(btn.dataset.nav);
+      }
+    });
+
+    const needsReorder =
+      existingButtons.length !== targetList.length ||
+      targetList.some((btn, i) => existingButtons[i] !== btn);
+
+    if (needsReorder) {
+      const frag = document.createDocumentFragment();
+      targetList.forEach(btn => frag.appendChild(btn));
+      nav.appendChild(frag);
+    }
+  } finally {
+    isOrderingSidebar = false;
+  }
+}
+
 function showToast(msg) {
   const toast = document.getElementById('toast');
   const toastMsg = document.getElementById('toastMessage');
@@ -1136,12 +1194,7 @@ function ensureExtraViewsExist() {
 }
 
 function positionLinksAboveSettings(navContainer) {
-  if (!navContainer) return;
-  const linksBtn = navContainer.querySelector('.nav-btn[data-nav="links"]');
-  const settingsBtn = navContainer.querySelector('.nav-btn[data-nav="settings"]');
-  if (linksBtn && settingsBtn && linksBtn !== settingsBtn) {
-    navContainer.insertBefore(linksBtn, settingsBtn);
-  }
+  orderSidebarCleanly(navContainer);
 }
 
 function ensureExtraNavButtonsExist() {
@@ -1170,12 +1223,7 @@ function ensureExtraNavButtonsExist() {
       ${MOCK_SECTION_ICON_SVG}
       <span>اختبارات محاكية</span>
     `;
-    const mistakesBtn = navContainer.querySelector('.nav-btn[data-nav="mistakes"]');
-    if (mistakesBtn && mistakesBtn.nextSibling) {
-      navContainer.insertBefore(mocksBtn, mistakesBtn.nextSibling);
-    } else {
-      navContainer.appendChild(mocksBtn);
-    }
+    navContainer.appendChild(mocksBtn);
   } else if (mocksBtn && !mocksBtn.querySelector('svg')) {
     mocksBtn.insertAdjacentHTML('afterbegin', MOCK_SECTION_ICON_SVG);
   }
@@ -1213,7 +1261,7 @@ function ensureExtraNavButtonsExist() {
     navContainer.appendChild(btn);
   }
 
-  positionLinksAboveSettings(navContainer);
+  orderSidebarCleanly(navContainer);
 }
 
 function navigateTo(view) {
@@ -1222,11 +1270,13 @@ function navigateTo(view) {
   ensureExtraNavButtonsExist();
   bindTopTitleToDashboard();
   activeNav = view;
-  ['dashboard', 'plan', 'mistakes', 'mocks', 'links', 'profile', 'settings'].forEach(v => {
+
+  ['dashboard', 'plan', 'mistakes', 'mocks', 'links', 'profile', 'settings', 'hassani'].forEach(v => {
     const el = document.getElementById(`view-${v}`);
     if (el) {
-      el.classList.toggle('hidden', v !== view);
-      if (v === view) {
+      const isTarget = v === view;
+      el.classList.toggle('hidden', !isTarget);
+      if (isTarget) {
         el.scrollTop = 0;
         el.classList.remove('view-enter');
         void el.offsetWidth;
@@ -1234,12 +1284,24 @@ function navigateTo(view) {
       }
     }
   });
+
   document.querySelectorAll('.nav-btn').forEach(btn => {
     btn.classList.toggle('nav-item-active', btn.dataset.nav === view);
   });
+
   closeSidebar();
   mountCleanFooterInsideContentArea();
-  renderAll();
+
+  if (view === 'dashboard') renderDashboard();
+  else if (view === 'plan') renderPlanSection();
+  else if (view === 'mistakes') renderMistakesSection();
+  else if (view === 'mocks') renderMocksSection();
+  else if (view === 'links') renderLinksSection();
+  else if (view === 'profile') renderProfileSection();
+  else if (view === 'settings') renderSettingsUI();
+
+  syncAllUserAvatarsEverywhere();
+  applySectionFade();
   resetScrollToTop();
 }
 
@@ -1248,6 +1310,7 @@ function openSidebar() {
   const bd = document.getElementById('sidebarBackdrop');
   if (sb) sb.classList.remove('translate-x-full');
   if (bd) bd.classList.remove('hidden');
+  orderSidebarCleanly();
   stabilizeSidebarSurface();
   applySectionFade();
 }
@@ -3127,6 +3190,7 @@ function renderAll() {
   mountCleanFooterInsideContentArea();
   bindTopTitleToDashboard();
   renderSettingsUI();
+  orderSidebarCleanly();
   hideManualSyncButtons();
   applySectionFade();
 }
@@ -3252,1276 +3316,3 @@ document.addEventListener('DOMContentLoaded', () => {
   if (closeSidebarBtn) closeSidebarBtn.addEventListener('click', closeSidebar);
   if (sidebarBackdrop) sidebarBackdrop.addEventListener('click', closeSidebar);
 });
-/* === قائمة تغيير أو حذف صورة الملف الشخصي === */
-(function () {
-  let menuOpen = false;
-
-  function setupAvatarMenu() {
-    const profileView = document.getElementById('view-profile');
-    if (!profileView) return;
-
-    const triggerEl =
-      document.getElementById('profileAvatarInteractiveSlot') ||
-      document.querySelector('#view-profile .profile-avatar-trigger') ||
-      document.getElementById('profileAvatarBtn') ||
-      profileView.querySelector('img')?.parentElement;
-
-    if (!triggerEl) return;
-
-    triggerEl.style.position = 'relative';
-    triggerEl.style.cursor = 'pointer';
-
-    // 1. إنشاء حقل اختيار الصورة المخفي إذا لم يكن موجوداً
-    let fileInput = document.getElementById('customAvatarFileInput');
-    if (!fileInput) {
-      fileInput = document.createElement('input');
-      fileInput.type = 'file';
-      fileInput.id = 'customAvatarFileInput';
-      fileInput.accept = 'image/*';
-      fileInput.style.display = 'none';
-      fileInput.addEventListener('change', (e) => {
-        const file = e.target.files?.[0];
-        if (!file) return;
-        const reader = new FileReader();
-        reader.onload = () => {
-          if (typeof reader.result !== 'string') return;
-          if (typeof state !== 'undefined') {
-            state.profile = state.profile || {};
-            state.profile.avatar = reader.result;
-          }
-          menuOpen = false;
-          if (typeof saveState === 'function') saveState();
-          if (typeof renderAll === 'function') renderAll();
-          if (typeof showToast === 'function') showToast('تم تغيير الصورة.');
-        };
-        reader.readAsDataURL(file);
-        e.target.value = '';
-      });
-      document.body.appendChild(fileInput);
-    }
-
-    // 2. إنشاء القائمة المنبثقة
-    let menu = document.getElementById('simpleAvatarMenu');
-    if (!menu) {
-      menu = document.createElement('div');
-      menu.id = 'simpleAvatarMenu';
-      menu.style.cssText = `
-        position: absolute;
-        top: calc(100% + 8px);
-        right: 0;
-        z-index: 9999;
-        min-width: 155px;
-        padding: 6px;
-        border-radius: 12px;
-        background: #111827;
-        color: #f8fafc;
-        border: 1px solid rgba(148, 163, 184, 0.3);
-        box-shadow: 0 10px 25px rgba(0, 0, 0, 0.45);
-        display: none;
-      `;
-
-      const btnChange = document.createElement('button');
-      btnChange.type = 'button';
-      btnChange.textContent = 'تغيير الصورة';
-      btnChange.style.cssText = 'width:100%;text-align:right;padding:8px 12px;border-radius:8px;font-size:13px;font-weight:600;background:transparent;color:#f8fafc;border:none;cursor:pointer;display:block;';
-      btnChange.onclick = (e) => {
-        e.stopPropagation();
-        menuOpen = false;
-        menu.style.display = 'none';
-        fileInput.click();
-      };
-
-      const btnDelete = document.createElement('button');
-      btnDelete.type = 'button';
-      btnDelete.id = 'simpleAvatarDeleteBtn';
-      btnDelete.textContent = 'حذف الصورة';
-      btnDelete.style.cssText = 'width:100%;text-align:right;padding:8px 12px;border-radius:8px;font-size:13px;font-weight:600;background:transparent;color:#f87171;border:none;cursor:pointer;display:block;margin-top:2px;';
-      btnDelete.onclick = (e) => {
-        e.stopPropagation();
-        if (typeof state !== 'undefined' && state.profile) {
-          state.profile.avatar = '';
-        }
-        menuOpen = false;
-        menu.style.display = 'none';
-        if (typeof saveState === 'function') saveState();
-        if (typeof renderAll === 'function') renderAll();
-        if (typeof showToast === 'function') showToast('تم حذف الصورة.');
-      };
-
-      menu.appendChild(btnChange);
-      menu.appendChild(btnDelete);
-      triggerEl.appendChild(menu);
-
-      // فتح وإغلاق القائمة عند الضغط على الصورة
-      triggerEl.addEventListener('click', (e) => {
-        if (e.target.closest('#simpleAvatarMenu')) return;
-        e.preventDefault();
-        e.stopPropagation();
-        menuOpen = !menuOpen;
-        const delBtn = document.getElementById('simpleAvatarDeleteBtn');
-        const hasImg = Boolean(typeof state !== 'undefined' && state.profile && state.profile.avatar);
-        if (delBtn) delBtn.style.display = hasImg ? 'block' : 'none';
-        menu.style.display = menuOpen ? 'block' : 'none';
-      }, true);
-
-      // إغلاق القائمة عند الضغط في أي مكان خارجها
-      document.addEventListener('click', (e) => {
-        if (menuOpen && !triggerEl.contains(e.target)) {
-          menuOpen = false;
-          menu.style.display = 'none';
-        }
-      });
-    }
-  }
-
-  // يعمل تلقائياً عند تحميل الصفحة وعند أي تحديث للواجهة
-  window.addEventListener('load', setupAvatarMenu);
-  setInterval(setupAvatarMenu, 1000);
-})();
-/* =====================================================================
-   قسم "نماذج الحساني" (ترتيب القائمة + كويز للقسم + تحديد كمكتمل بتأثير الوحدات)
-===================================================================== */
-(function () {
-  const HASSANI_STORAGE_KEY = 'step_hassani_completed_v1';
-
-  const HASSANI_SECTIONS = [
-    { key: 'grammar', label: 'القرامر', prefix: 'قرامر الحساني' },
-    { key: 'reading', label: 'الريدنق', prefix: 'ريدنق الحساني' },
-    { key: 'listening', label: 'الاستماع', prefix: 'استماع الحساني' }
-  ];
-
-  const HASSANI_MODELS = (() => {
-    const data = { grammar: [], reading: [], listening: [] };
-    HASSANI_SECTIONS.forEach(sec => {
-      for (let i = 1; i <= 30; i++) {
-        const num = String(i).padStart(2, '0');
-        const qId = `hq-${sec.key}-${i}`;
-        let sampleQuestion = null;
-
-        if (sec.key === 'grammar') {
-          const isEven = i % 2 === 0;
-          sampleQuestion = {
-            id: qId,
-            prompt: isEven
-              ? `Hassani Grammar Model #${num}: They ______ their homework before 8 PM yesterday.`
-              : `Hassani Grammar Model #${num}: She usually ______ coffee in the morning.`,
-            options: isEven
-              ? ['had finished', 'finish', 'finishes', 'is finishing']
-              : ['drink', 'drinks', 'is drinking', 'has drank'],
-            correctIndex: isEven ? 0 : 1,
-            explanation: isEven
-              ? `نموذج ${num} (قرامر): حدث وقع قبل وقت محدد في الماضي يفضّل فيه الماضي التام (had + V3).`
-              : `نموذج ${num} (قرامر): وجود usually مع فاعل مفرد (She) يتطلب مضارعاً بسيطاً بإضافة s.`
-          };
-        } else if (sec.key === 'reading') {
-          sampleQuestion = {
-            id: qId,
-            prompt: `Hassani Reading Model #${num}: Which strategy helps locate a specific date fastest in a passage?`,
-            options: [
-              'Scanning for numbers and capital letters',
-              'Translating every word into Arabic first',
-              'Reading the last sentence only',
-              'Guessing without reading the question'
-            ],
-            correctIndex: 0,
-            explanation: `نموذج ${num} (ريدنق): المسح السريع (Scanning) للبحث عن الأرقام والتواريخ يوفر الوقت في قطع ستيب.`
-          };
-        } else {
-          sampleQuestion = {
-            id: qId,
-            prompt: `Hassani Listening Model #${num}: Which pair of numbers is commonly confused in short audio clips?`,
-            options: [
-              'Fifteen (15) and fifty (50)',
-              'One (1) and ten (10)',
-              'Two (2) and twenty (20)',
-              'Both A and C are common traps'
-            ],
-            correctIndex: 3,
-            explanation: `نموذج ${num} (استماع): التشابه في النبر بين الأرقام (مثل 15 و50 أو 2 و20) من أبرز فخاخ الاستماع.`
-          };
-        }
-
-        data[sec.key].push({
-          id: `hassani-${sec.key}-${i}`,
-          number: i,
-          section: sec.key,
-          sectionLabel: sec.label,
-          title: `${sec.prefix} — نموذج ${num}`,
-          summary: `نموذج تجريبي رقم ${num} لقسم ${sec.label} ضمن سلسلة نماذج الحساني (بدون أسئلة).`,
-          notes: `محتوى تجريبي قابل للفتح خاص بالنموذج رقم ${num} في قسم ${sec.label}. يمكنك تحديده كمكتمل أو بدء كويز القسم.`,
-          questions: [sampleQuestion]
-        });
-      }
-    });
-    return data;
-  })();
-
-  let activeHassaniTab = 'grammar';
-  let hassaniSearchQuery = '';
-  let hassaniSearchAllSections = false;
-  let expandedHassaniId = null;
-
-  function getCompletedHassaniIds() {
-    try {
-      if (typeof state !== 'undefined' && Array.isArray(state.completedHassaniModels)) {
-        return state.completedHassaniModels;
-      }
-      const saved = JSON.parse(localStorage.getItem(HASSANI_STORAGE_KEY) || '[]');
-      return Array.isArray(saved) ? saved : [];
-    } catch {
-      return [];
-    }
-  }
-
-  function setCompletedHassaniIds(ids) {
-    const unique = Array.from(new Set(ids));
-    if (typeof state !== 'undefined') {
-      state.completedHassaniModels = unique;
-      if (typeof saveState === 'function') saveState();
-    }
-    try {
-      localStorage.setItem(HASSANI_STORAGE_KEY, JSON.stringify(unique));
-    } catch {}
-  }
-
-  function isHassaniCompleted(modelId) {
-    return getCompletedHassaniIds().includes(modelId);
-  }
-
-  function getUnitLikeCompletedStyle(isCompleted) {
-    if (!isCompleted) {
-      return {
-        cardStyle: '',
-        badgeHtml: '',
-        titleClass: '',
-        completeBtnStyle: ''
-      };
-    }
-
-    if (typeof getCompletedLessonVisuals === 'function') {
-      return getCompletedLessonVisuals(true);
-    }
-
-    const isDark = typeof isDarkThemeActive === 'function'
-      ? isDarkThemeActive()
-      : document.documentElement.classList.contains('dark');
-
-    return {
-      cardStyle: isDark
-        ? 'border: 1px solid rgba(52, 211, 153, 0.30); background: linear-gradient(125deg, rgba(16, 185, 129, 0.09) 0%, rgba(15, 23, 42, 0.85) 70%);'
-        : 'border: 1px solid rgba(5, 150, 105, 0.26); background: linear-gradient(125deg, rgba(16, 185, 129, 0.06) 0%, rgba(240, 253, 250, 0.96) 72%);',
-      badgeHtml: isDark
-        ? '<span class="text-[11px] font-semibold px-2.5 py-0.5 rounded-full border border-emerald-400/35 bg-emerald-500/15 text-emerald-300 inline-flex items-center gap-1"><span>✓</span><span>منجز</span></span>'
-        : '<span class="text-[11px] font-semibold px-2.5 py-0.5 rounded-full border border-emerald-600/25 bg-emerald-50 text-emerald-800 inline-flex items-center gap-1"><span>✓</span><span>منجز</span></span>',
-      titleClass: isDark ? 'text-emerald-200' : 'text-emerald-900',
-      completeBtnStyle: isDark
-        ? 'background-color: rgba(148, 163, 184, 0.12); color: #a7f3d0; border: 1px solid rgba(52, 211, 153, 0.28);'
-        : 'background-color: rgba(15, 23, 42, 0.04); color: #065f46; border: 1px solid rgba(5, 150, 105, 0.24);'
-    };
-  }
-
-  function escapeText(str) {
-    return String(str || '')
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;');
-  }
-
-  function getHassaniIconSvg() {
-    return `
-      <svg class="w-4 h-4 shrink-0" style="color: var(--text-secondary);" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">
-        <path stroke-linecap="round" stroke-linejoin="round" d="M19 11H5m14 0a2 2 0 012 2v6a2 2 0 01-2 2H5a2 2 0 01-2-2v-6a2 2 0 012-2m14 0V9a2 2 0 00-2-2M5 11V9a2 2 0 012-2m0 0V5a2 2 0 012-2h6a2 2 0 012 2v2M7 7h10" />
-      </svg>
-    `;
-  }
-
-  function reorderSidebarNavButtons(navContainer) {
-    if (!navContainer) return;
-
-    const hassaniBtn = navContainer.querySelector('.nav-btn[data-nav="hassani"]');
-    const mistakesBtn = navContainer.querySelector('.nav-btn[data-nav="mistakes"]');
-    if (hassaniBtn && mistakesBtn && hassaniBtn !== mistakesBtn) {
-      navContainer.insertBefore(hassaniBtn, mistakesBtn);
-    }
-
-    const profileBtn = navContainer.querySelector('.nav-btn[data-nav="profile"]');
-    const settingsBtn = navContainer.querySelector('.nav-btn[data-nav="settings"]');
-    if (profileBtn && settingsBtn && profileBtn !== settingsBtn) {
-      navContainer.insertBefore(profileBtn, settingsBtn);
-    }
-  }
-
-  function ensureHassaniViewAndNav() {
-    const dashView = document.getElementById('view-dashboard');
-    const viewsContainer = dashView ? dashView.parentElement : null;
-
-    if (viewsContainer && !document.getElementById('view-hassani')) {
-      const sectionEl = document.createElement('section');
-      sectionEl.id = 'view-hassani';
-      sectionEl.className = 'hidden space-y-6';
-      sectionEl.innerHTML = `
-        <div class="surface-card rounded-2xl p-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-          <div class="flex items-start gap-3.5">
-            <div class="subtle-box p-2.5 rounded-xl shrink-0">
-              ${getHassaniIconSvg()}
-            </div>
-            <div class="space-y-1">
-              <h2 class="text-xl font-bold">نماذج الحساني</h2>
-              <p class="text-xs sm:text-sm" style="color: var(--text-muted);">
-                30 نموذجاً تجريبياً قابلاً للفتح في كل قسم (القرامر، الريدنق، الاستماع) مع إمكانية بدء كويز القسم وتحديد الإنجاز.
-              </p>
-            </div>
-          </div>
-          <div class="flex flex-wrap items-center gap-2 self-start sm:self-center">
-            <span id="hassaniResultsCounter" class="accent-badge text-xs font-bold px-3 py-1 rounded-full">
-              30 نموذج
-            </span>
-            <button
-              type="button"
-              id="hassaniStartSectionQuizBtn"
-              class="accent-btn px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold cursor-pointer transition"
-            >
-              بدء على شكل كويز
-            </button>
-          </div>
-        </div>
-
-        <div class="surface-card rounded-2xl p-4 sm:p-5 space-y-4">
-          <div class="grid grid-cols-3 gap-2.5" id="hassaniTabsRow">
-            <button type="button" data-hassani-tab="grammar" class="hassani-tab-btn py-2.5 px-3 rounded-xl text-xs sm:text-sm font-semibold cursor-pointer transition text-center">
-              القرامر (30)
-            </button>
-            <button type="button" data-hassani-tab="reading" class="hassani-tab-btn py-2.5 px-3 rounded-xl text-xs sm:text-sm font-semibold cursor-pointer transition text-center">
-              الريدنق (30)
-            </button>
-            <button type="button" data-hassani-tab="listening" class="hassani-tab-btn py-2.5 px-3 rounded-xl text-xs sm:text-sm font-semibold cursor-pointer transition text-center">
-              الاستماع (30)
-            </button>
-          </div>
-
-          <div class="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
-            <div class="relative flex-1">
-              <input
-                type="search"
-                id="hassaniSearchInput"
-                placeholder="ابحث برقم النموذج أو العنوان (مثال: 05 أو قرامر أو نموذج 12)..."
-                class="w-full subtle-box rounded-xl px-4 py-2.5 text-xs sm:text-sm outline-none"
-              />
-            </div>
-
-            <button
-              type="button"
-              id="hassaniScopeBtn"
-              class="subtle-box px-3.5 py-2.5 rounded-xl text-xs font-semibold cursor-pointer shrink-0 transition"
-            >
-              القسم الحالي
-            </button>
-
-            <button
-              type="button"
-              id="hassaniClearSearchBtn"
-              class="elevated-box px-3.5 py-2.5 rounded-xl text-xs font-semibold cursor-pointer shrink-0 transition hidden"
-            >
-              مسح البحث
-            </button>
-          </div>
-        </div>
-
-        <div id="hassaniModelsList" class="space-y-3"></div>
-      `;
-      viewsContainer.appendChild(sectionEl);
-
-      sectionEl.querySelectorAll('.hassani-tab-btn').forEach(btn => {
-        btn.addEventListener('click', () => {
-          activeHassaniTab = btn.dataset.hassaniTab;
-          expandedHassaniId = null;
-          renderHassaniSection();
-        });
-      });
-
-      const startQuizBtn = sectionEl.querySelector('#hassaniStartSectionQuizBtn');
-      if (startQuizBtn) {
-        startQuizBtn.addEventListener('click', () => {
-          startHassaniSectionQuiz();
-        });
-      }
-
-      const searchInput = sectionEl.querySelector('#hassaniSearchInput');
-      const scopeBtn = sectionEl.querySelector('#hassaniScopeBtn');
-      const clearBtn = sectionEl.querySelector('#hassaniClearSearchBtn');
-
-      if (searchInput) {
-        searchInput.addEventListener('input', (e) => {
-          hassaniSearchQuery = (e.target.value || '').trim();
-          if (clearBtn) {
-            clearBtn.classList.toggle('hidden', !hassaniSearchQuery);
-          }
-          renderHassaniSection();
-        });
-      }
-
-      if (scopeBtn) {
-        scopeBtn.addEventListener('click', () => {
-          hassaniSearchAllSections = !hassaniSearchAllSections;
-          scopeBtn.textContent = hassaniSearchAllSections ? 'بحث في كل الأقسام' : 'القسم الحالي';
-          renderHassaniSection();
-        });
-      }
-
-      if (clearBtn) {
-        clearBtn.addEventListener('click', () => {
-          hassaniSearchQuery = '';
-          if (searchInput) {
-            searchInput.value = '';
-            searchInput.focus();
-          }
-          clearBtn.classList.add('hidden');
-          renderHassaniSection();
-        });
-      }
-    }
-
-    const sampleBtn = document.querySelector('.nav-btn');
-    const navContainer = sampleBtn ? sampleBtn.parentElement : null;
-
-    if (navContainer && !navContainer.querySelector('.nav-btn[data-nav="hassani"]')) {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.dataset.nav = 'hassani';
-      btn.className = sampleBtn
-        ? `${sampleBtn.className.replace('nav-item-active', '').trim()} flex items-center gap-3 py-3 px-4`
-        : 'nav-btn w-full text-right py-3 px-4 rounded-xl text-sm font-semibold flex items-center gap-3 cursor-pointer';
-      btn.innerHTML = `
-        ${getHassaniIconSvg()}
-        <span>نماذج الحساني</span>
-      `;
-      navContainer.appendChild(btn);
-
-      btn.addEventListener('click', (e) => {
-        e.preventDefault();
-        openHassaniPage();
-      });
-    }
-
-    reorderSidebarNavButtons(navContainer);
-  }
-
-  function getFilteredHassaniModels() {
-    const sourceList = hassaniSearchAllSections
-      ? [
-          ...HASSANI_MODELS.grammar,
-          ...HASSANI_MODELS.reading,
-          ...HASSANI_MODELS.listening
-        ]
-      : (HASSANI_MODELS[activeHassaniTab] || []);
-
-    const q = hassaniSearchQuery.toLowerCase();
-    if (!q) return sourceList;
-
-    const numericMatch = q.match(/^\d+$/);
-    const parsedNum = numericMatch ? parseInt(q, 10) : null;
-
-    return sourceList.filter(item => {
-      const haystack = `${item.title} ${item.summary} ${item.notes} ${item.sectionLabel} ${item.number}`.toLowerCase();
-      if (haystack.includes(q)) return true;
-      if (parsedNum !== null && item.number === parsedNum) return true;
-      return false;
-    });
-  }
-
-  function startHassaniSectionQuiz() {
-    const models = getFilteredHassaniModels();
-    const questions = models
-      .flatMap(m => Array.isArray(m.questions) ? m.questions : []);
-
-    if (!questions.length) {
-      if (typeof showToast === 'function') showToast('لا توجد أسئلة متاحة لكويز هذا القسم حالياً.');
-      return;
-    }
-
-    const secMeta = HASSANI_SECTIONS.find(s => s.key === activeHassaniTab) || HASSANI_SECTIONS[0];
-    const quizTitle = hassaniSearchAllSections
-      ? 'كويز نماذج الحساني — جميع الأقسام'
-      : `كويز نماذج الحساني — ${secMeta.label}`;
-
-    if (typeof startRunner === 'function') {
-      startRunner({
-        mode: 'hassani_quiz',
-        section: activeHassaniTab,
-        sectionLabel: hassaniSearchAllSections ? 'نماذج الحساني' : `الحساني • ${secMeta.label}`,
-        title: quizTitle,
-        lessonId: null,
-        questions
-      });
-    } else if (typeof showToast === 'function') {
-      showToast('نافذة الاختبار غير متاحة في هذه الصفحة.');
-    }
-  }
-
-  function toggleHassaniModelComplete(modelId) {
-    const current = getCompletedHassaniIds();
-    const idx = current.indexOf(modelId);
-    let nowCompleted = false;
-
-    if (idx === -1) {
-      current.push(modelId);
-      nowCompleted = true;
-    } else {
-      current.splice(idx, 1);
-      nowCompleted = false;
-    }
-
-    setCompletedHassaniIds(current);
-    renderHassaniSection();
-
-    if (typeof showToast === 'function') {
-      showToast(nowCompleted ? 'تم تحديد النموذج كمكتمل.' : 'تم إلغاء تحديد الإتمام.');
-    }
-  }
-
-  function toggleHassaniModel(modelId) {
-    expandedHassaniId = expandedHassaniId === modelId ? null : modelId;
-
-    document.querySelectorAll('[data-hassani-card]').forEach(card => {
-      const id = card.getAttribute('data-hassani-card');
-      const isOpen = id === expandedHassaniId;
-      const trigger = card.querySelector('[data-hassani-trigger]');
-      const body = card.querySelector('[data-hassani-body]');
-      const arrow = card.querySelector('[data-hassani-arrow]');
-
-      if (trigger) trigger.setAttribute('aria-expanded', String(isOpen));
-      if (body) body.classList.toggle('hidden', !isOpen);
-      if (arrow) arrow.style.transform = isOpen ? 'rotate(180deg)' : 'rotate(0deg)';
-    });
-  }
-
-  function renderHassaniSection() {
-    ensureHassaniViewAndNav();
-
-    document.querySelectorAll('.hassani-tab-btn').forEach(btn => {
-      const isActive = btn.dataset.hassaniTab === activeHassaniTab;
-      btn.className = `hassani-tab-btn py-2.5 px-3 rounded-xl text-xs sm:text-sm font-semibold cursor-pointer transition text-center ${isActive ? 'accent-btn' : 'subtle-box'}`;
-    });
-
-    const listEl = document.getElementById('hassaniModelsList');
-    const counterEl = document.getElementById('hassaniResultsCounter');
-    const startQuizBtn = document.getElementById('hassaniStartSectionQuizBtn');
-    if (!listEl) return;
-
-    const filtered = getFilteredHassaniModels();
-    const sectionCompletedCount = filtered.filter(item => isHassaniCompleted(item.id)).length;
-
-    if (counterEl) {
-      counterEl.textContent = hassaniSearchQuery
-        ? `${filtered.length} نتيجة • ${sectionCompletedCount} مكتمل`
-        : `${filtered.length} نموذج • ${sectionCompletedCount} مكتمل`;
-    }
-
-    if (startQuizBtn) {
-      startQuizBtn.disabled = filtered.length === 0;
-    }
-
-    if (!filtered.length) {
-      listEl.innerHTML = `
-        <div class="surface-card rounded-2xl p-8 text-center space-y-1.5">
-          <div class="text-base font-bold">لا توجد نماذج مطابقة لبحثك</div>
-          <p class="text-xs" style="color: var(--text-muted);">جرّب كلمة أو رقم آخر، أو بدّل نطاق البحث.</p>
-        </div>
-      `;
-      if (typeof applySectionFade === 'function') applySectionFade();
-      return;
-    }
-
-    const idleBtnStyle = typeof getUncompletedActionBtnStyle === 'function'
-      ? getUncompletedActionBtnStyle()
-      : '';
-
-    listEl.innerHTML = filtered.map(item => {
-      const isOpen = expandedHassaniId === item.id;
-      const isCompleted = isHassaniCompleted(item.id);
-      const numLabel = String(item.number).padStart(2, '0');
-      const vis = getUnitLikeCompletedStyle(isCompleted);
-      const btnStyle = isCompleted ? vis.completeBtnStyle : idleBtnStyle;
-
-      return `
-        <div data-hassani-card="${item.id}" data-completed-lesson="${isCompleted ? '1' : '0'}" style="${vis.cardStyle}" class="surface-card rounded-2xl overflow-hidden transition">
-          <button
-            type="button"
-            data-hassani-trigger
-            aria-expanded="${isOpen}"
-            class="w-full p-4 sm:p-5 flex items-center justify-between gap-3 text-right cursor-pointer hover:opacity-95 transition"
-          >
-            <div class="flex items-center gap-3 min-w-0">
-              <span class="accent-badge text-xs font-bold px-2.5 py-1 rounded-lg shrink-0">#${numLabel}</span>
-              <div class="min-w-0 space-y-0.5">
-                <div class="flex flex-wrap items-center gap-2">
-                  <span class="font-bold text-sm sm:text-base ${vis.titleClass}">${escapeText(item.title)}</span>
-                  ${vis.badgeHtml}
-                  ${hassaniSearchAllSections ? `<span class="text-[11px] px-2 py-0.5 rounded-full subtle-box">${escapeText(item.sectionLabel)}</span>` : ''}
-                </div>
-                <div class="text-xs truncate" style="color: var(--text-muted);">${escapeText(item.summary)}</div>
-              </div>
-            </div>
-
-            <svg data-hassani-arrow class="w-5 h-5 shrink-0 transition-transform duration-200" style="color: ${isCompleted ? '#34d399' : 'var(--text-secondary)'}; transform: rotate(${isOpen ? '180deg' : '0deg'});" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7" />
-            </svg>
-          </button>
-
-          <div data-hassani-body class="${isOpen ? '' : 'hidden'} px-4 sm:px-5 pb-5 pt-2 border-t space-y-4" style="border-color: var(--border-color);">
-            <div class="subtle-box rounded-xl p-4 space-y-2">
-              <div class="text-xs font-bold" style="color: var(--accent-text);">
-                ${escapeText(item.sectionLabel)} • نموذج تجريبي (${numLabel} / 30)
-              </div>
-              <p class="text-xs sm:text-sm leading-relaxed" style="color: var(--text-secondary);">
-                ${escapeText(item.notes)}
-              </p>
-            </div>
-
-            <div class="flex items-center justify-end">
-              <button
-                type="button"
-                data-hassani-complete-btn="${item.id}"
-                style="${btnStyle}"
-                class="text-xs sm:text-sm px-4 py-2 rounded-xl font-semibold cursor-pointer transition"
-              >
-                ${isCompleted ? 'مكتمل ✓' : 'تحديد كمكتمل'}
-              </button>
-            </div>
-          </div>
-        </div>
-      `;
-    }).join('');
-
-    listEl.querySelectorAll('[data-hassani-trigger]').forEach(btn => {
-      btn.addEventListener('click', (e) => {
-        e.preventDefault();
-        const card = btn.closest('[data-hassani-card]');
-        if (card) {
-          toggleHassaniModel(card.getAttribute('data-hassani-card'));
-        }
-      });
-    });
-
-    listEl.querySelectorAll('[data-hassani-complete-btn]').forEach(btn => {
-      btn.addEventListener('click', (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        const modelId = btn.getAttribute('data-hassani-complete-btn');
-        if (modelId) {
-          toggleHassaniModelComplete(modelId);
-        }
-      });
-    });
-
-    if (typeof applySectionFade === 'function') applySectionFade();
-  }
-
-  function openHassaniPage() {
-    ensureHassaniViewAndNav();
-
-    ['dashboard', 'plan', 'mistakes', 'mocks', 'links', 'profile', 'settings', 'hassani'].forEach(v => {
-      const el = document.getElementById(`view-${v}`);
-      if (!el) return;
-      const isTarget = v === 'hassani';
-      el.classList.toggle('hidden', !isTarget);
-      if (isTarget) {
-        el.scrollTop = 0;
-        el.classList.remove('view-enter');
-        void el.offsetWidth;
-        el.classList.add('view-enter');
-      }
-    });
-
-    document.querySelectorAll('.nav-btn').forEach(btn => {
-      btn.classList.toggle('nav-item-active', btn.dataset.nav === 'hassani');
-    });
-
-    if (typeof closeSidebar === 'function') closeSidebar();
-    if (typeof mountCleanFooterInsideContentArea === 'function') mountCleanFooterInsideContentArea();
-    renderHassaniSection();
-    window.scrollTo({ top: 0, left: 0, behavior: 'auto' });
-  }
-
-  document.addEventListener('click', (e) => {
-    const navBtn = e.target.closest('.nav-btn');
-    if (!navBtn) return;
-    const navTarget = navBtn.dataset.nav;
-    const hassaniView = document.getElementById('view-hassani');
-    if (navTarget && navTarget !== 'hassani' && hassaniView) {
-      hassaniView.classList.add('hidden');
-    }
-  }, true);
-
-  document.addEventListener('DOMContentLoaded', () => {
-    ensureHassaniViewAndNav();
-    renderHassaniSection();
-  });
-
-  if (document.readyState === 'interactive' || document.readyState === 'complete') {
-    ensureHassaniViewAndNav();
-    renderHassaniSection();
-  }
-})();
-/* =====================================================================
-   تغيير أو حذف صورة الملف الشخصي عند الضغط عليها (متوافق مع HTML)
-===================================================================== */
-(function () {
-  const AVATAR_KEY = 'step_profile_avatar_v2';
-  let menuOpen = false;
-
-  function getSavedAvatar() {
-    if (typeof state !== 'undefined' && state && state.profile && typeof state.profile.avatar === 'string' && state.profile.avatar) {
-      return state.profile.avatar;
-    }
-    try {
-      return localStorage.getItem(AVATAR_KEY) || '';
-    } catch {
-      return '';
-    }
-  }
-
-  function saveAvatarValue(dataUrl) {
-    if (typeof state !== 'undefined') {
-      state.profile = state.profile || {};
-      state.profile.avatar = dataUrl || '';
-    }
-    try {
-      if (dataUrl) {
-        localStorage.setItem(AVATAR_KEY, dataUrl);
-      } else {
-        localStorage.removeItem(AVATAR_KEY);
-      }
-    } catch {}
-    if (typeof saveState === 'function') {
-      saveState();
-    }
-  }
-
-  function refreshAllAvatarElements(dataUrl) {
-    const fallbackLetter = (
-      (typeof state !== 'undefined' && state && state.profile && state.profile.name) ||
-      document.getElementById('profileDisplayName')?.textContent ||
-      'م'
-    ).trim().charAt(0).toUpperCase() || 'م';
-
-    document.querySelectorAll('[data-user-avatar-img]').forEach(img => {
-      if (dataUrl) {
-        img.src = dataUrl;
-        img.classList.remove('hidden');
-        img.style.display = 'block';
-      } else {
-        img.removeAttribute('src');
-        img.classList.add('hidden');
-        img.style.display = 'none';
-      }
-    });
-
-    document.querySelectorAll('[data-user-avatar-fallback]').forEach(el => {
-      el.textContent = fallbackLetter;
-      el.classList.toggle('hidden', Boolean(dataUrl));
-      el.style.display = dataUrl ? 'none' : 'flex';
-    });
-
-    const delBtn = document.getElementById('avatarMenuDeleteBtn');
-    if (delBtn) {
-      delBtn.style.display = dataUrl ? 'block' : 'none';
-    }
-  }
-
-  function openAvatarChooser() {
-    let input = document.getElementById('profileAvatarUpload');
-    if (!input) {
-      input = document.createElement('input');
-      input.type = 'file';
-      input.id = 'profileAvatarUpload';
-      input.accept = 'image/*';
-      input.className = 'hidden';
-      document.body.appendChild(input);
-    }
-
-    input.onchange = (e) => {
-      const file = e.target.files && e.target.files[0];
-      if (!file) return;
-
-      if (!file.type || !file.type.startsWith('image/')) {
-        if (typeof showToast === 'function') showToast('اختر ملف صورة صالح.');
-        e.target.value = '';
-        return;
-      }
-
-      const reader = new FileReader();
-      reader.onload = () => {
-        const result = typeof reader.result === 'string' ? reader.result : '';
-        if (!result) return;
-        saveAvatarValue(result);
-        refreshAllAvatarElements(result);
-        menuOpen = false;
-        const menu = document.getElementById('avatarActionDropdown');
-        if (menu) menu.style.display = 'none';
-        if (typeof showToast === 'function') showToast('تم تغيير الصورة الشخصية.');
-      };
-      reader.readAsDataURL(file);
-      e.target.value = '';
-    };
-
-    input.click();
-  }
-
-  // توفير الدوال في النطاق العام تحسباً لأي استدعاء مباشر من onclick في HTML
-  window.triggerAvatarFilePicker = openAvatarChooser;
-  window.handleAvatarFileUpload = function (e) {
-    const file = e?.target?.files?.[0];
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      const result = typeof reader.result === 'string' ? reader.result : '';
-      if (!result) return;
-      saveAvatarValue(result);
-      refreshAllAvatarElements(result);
-      if (typeof showToast === 'function') showToast('تم تغيير الصورة الشخصية.');
-    };
-    reader.readAsDataURL(file);
-    if (e.target) e.target.value = '';
-  };
-
-  function bindProfileAvatarMenu() {
-    const profileView = document.getElementById('view-profile');
-    if (!profileView) return;
-
-    const avatarBtn = profileView.querySelector('button[aria-label="تغيير الصورة الشخصية"], button[title*="الصورة الشخصية"]');
-    if (!avatarBtn) return;
-
-    // إزالة onclick القديم حتى لا يفتح نافذة الملفات مباشرة قبل إظهار القائمة
-    if (avatarBtn.hasAttribute('onclick')) {
-      avatarBtn.removeAttribute('onclick');
-    }
-
-    const parentBox = avatarBtn.parentElement;
-    if (!parentBox) return;
-
-    if (getComputedStyle(parentBox).position === 'static') {
-      parentBox.style.position = 'relative';
-    }
-
-    let menu = document.getElementById('avatarActionDropdown');
-    if (!menu) {
-      menu = document.createElement('div');
-      menu.id = 'avatarActionDropdown';
-      menu.style.cssText = `
-        position: absolute;
-        top: calc(100% + 8px);
-        right: 0;
-        min-width: 165px;
-        padding: 6px;
-        border-radius: 12px;
-        background: #111827;
-        color: #f8fafc;
-        border: 1px solid rgba(148, 163, 184, 0.35);
-        box-shadow: 0 14px 30px rgba(0, 0, 0, 0.5);
-        display: none;
-        z-index: 9999;
-      `;
-
-      const changeBtn = document.createElement('button');
-      changeBtn.type = 'button';
-      changeBtn.textContent = 'تغيير صورة';
-      changeBtn.style.cssText = `
-        width: 100%;
-        text-align: right;
-        padding: 9px 12px;
-        border-radius: 8px;
-        font-size: 13px;
-        font-weight: 700;
-        background: transparent;
-        color: #f8fafc;
-        border: none;
-        cursor: pointer;
-        display: block;
-      `;
-      changeBtn.addEventListener('click', (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        menuOpen = false;
-        menu.style.display = 'none';
-        openAvatarChooser();
-      });
-
-      const deleteBtn = document.createElement('button');
-      deleteBtn.type = 'button';
-      deleteBtn.id = 'avatarMenuDeleteBtn';
-      deleteBtn.textContent = 'حذف الصورة';
-      deleteBtn.style.cssText = `
-        width: 100%;
-        text-align: right;
-        padding: 9px 12px;
-        border-radius: 8px;
-        font-size: 13px;
-        font-weight: 700;
-        background: transparent;
-        color: #f87171;
-        border: none;
-        cursor: pointer;
-        display: none;
-        margin-top: 2px;
-      `;
-      deleteBtn.addEventListener('click', (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        saveAvatarValue('');
-        refreshAllAvatarElements('');
-        menuOpen = false;
-        menu.style.display = 'none';
-        if (typeof showToast === 'function') showToast('تم حذف الصورة الشخصية.');
-      });
-
-      menu.appendChild(changeBtn);
-      menu.appendChild(deleteBtn);
-      parentBox.appendChild(menu);
-
-      avatarBtn.addEventListener('click', (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        menuOpen = !menuOpen;
-        const currentImg = getSavedAvatar();
-        deleteBtn.style.display = currentImg ? 'block' : 'none';
-        menu.style.display = menuOpen ? 'block' : 'none';
-      });
-
-      document.addEventListener('click', (e) => {
-        if (menuOpen && !parentBox.contains(e.target)) {
-          menuOpen = false;
-          menu.style.display = 'none';
-        }
-      });
-    }
-
-    const saved = getSavedAvatar();
-    if (saved && typeof state !== 'undefined' && state && state.profile && !state.profile.avatar) {
-      state.profile.avatar = saved;
-    }
-    refreshAllAvatarElements(saved);
-  }
-
-  document.addEventListener('DOMContentLoaded', () => {
-    bindProfileAvatarMenu();
-    setTimeout(bindProfileAvatarMenu, 300);
-  });
-
-  if (document.readyState === 'interactive' || document.readyState === 'complete') {
-    bindProfileAvatarMenu();
-  }
-})();
-/* =====================================================================
-   تثبيت ترتيب القائمة الجانبية في جميع الصفحات
-===================================================================== */
-(function () {
-  function lockSidebarOrder() {
-    const sampleBtn = document.querySelector('.nav-btn');
-    const nav = sampleBtn ? sampleBtn.parentElement : null;
-    if (!nav) return;
-
-    const desiredOrder = [
-      'dashboard',
-      'plan',
-      'hassani',
-      'mistakes',
-      'profile',
-      'settings'
-    ];
-
-    const buttonsByKey = new Map();
-    nav.querySelectorAll('.nav-btn').forEach(btn => {
-      const key = btn.dataset.nav;
-      if (key) buttonsByKey.set(key, btn);
-    });
-
-    desiredOrder.forEach(key => {
-      const btn = buttonsByKey.get(key);
-      if (btn && btn.parentElement === nav) {
-        nav.appendChild(btn);
-      }
-    });
-
-    // إبقاء أي أزرار إضافية غير مذكورة في نهاية القائمة بدون تبديل
-    buttonsByKey.forEach((btn, key) => {
-      if (!desiredOrder.includes(key) && btn.parentElement === nav) {
-        nav.appendChild(btn);
-      }
-    });
-  }
-
-  document.addEventListener('DOMContentLoaded', lockSidebarOrder);
-  if (document.readyState === 'interactive' || document.readyState === 'complete') {
-    lockSidebarOrder();
-  }
-  setInterval(lockSidebarOrder, 400);
-})();
-/* =====================================================================
-   زر مباشر تحت صورة الملف الشخصي لتغيير الصورة أو حذفها
-===================================================================== */
-(function () {
-  const AVATAR_STORE_KEY = 'step_user_avatar_direct_v1';
-
-  function readAvatar() {
-    if (typeof state !== 'undefined' && state && state.profile && typeof state.profile.avatar === 'string' && state.profile.avatar) {
-      return state.profile.avatar;
-    }
-    try {
-      return localStorage.getItem(AVATAR_STORE_KEY) || '';
-    } catch {
-      return '';
-    }
-  }
-
-  function writeAvatar(dataUrl) {
-    if (typeof state !== 'undefined') {
-      state.profile = state.profile || {};
-      state.profile.avatar = dataUrl || '';
-    }
-    try {
-      if (dataUrl) {
-        localStorage.setItem(AVATAR_STORE_KEY, dataUrl);
-      } else {
-        localStorage.removeItem(AVATAR_STORE_KEY);
-      }
-    } catch {}
-    if (typeof saveState === 'function') {
-      saveState();
-    }
-  }
-
-  function applyAvatarEverywhere(dataUrl) {
-    const initial = (
-      (typeof state !== 'undefined' && state && state.profile && state.profile.name) ||
-      document.getElementById('profileDisplayName')?.textContent ||
-      'م'
-    ).trim().charAt(0).toUpperCase() || 'م';
-
-    document.querySelectorAll('[data-user-avatar-img]').forEach(img => {
-      if (dataUrl) {
-        img.src = dataUrl;
-        img.classList.remove('hidden');
-        img.style.display = 'block';
-      } else {
-        img.removeAttribute('src');
-        img.classList.add('hidden');
-        img.style.display = 'none';
-      }
-    });
-
-    document.querySelectorAll('[data-user-avatar-fallback]').forEach(el => {
-      el.textContent = initial;
-      el.classList.toggle('hidden', Boolean(dataUrl));
-      el.style.display = dataUrl ? 'none' : 'flex';
-    });
-
-    const delBtn = document.getElementById('directDeleteAvatarBtn');
-    if (delBtn) {
-      delBtn.classList.toggle('hidden', !dataUrl);
-      delBtn.style.display = dataUrl ? 'inline-flex' : 'none';
-    }
-  }
-
-  function ensureDirectAvatarInput() {
-    let input = document.getElementById('directAvatarFileInput');
-    if (!input) {
-      input = document.createElement('input');
-      input.type = 'file';
-      input.id = 'directAvatarFileInput';
-      input.accept = 'image/*';
-      input.style.display = 'none';
-
-      input.addEventListener('change', (e) => {
-        const file = e.target.files && e.target.files[0];
-        if (!file) return;
-
-        if (!file.type || !file.type.startsWith('image/')) {
-          if (typeof showToast === 'function') showToast('اختر ملف صورة صالح.');
-          e.target.value = '';
-          return;
-        }
-
-        const reader = new FileReader();
-        reader.onload = () => {
-          const result = typeof reader.result === 'string' ? reader.result : '';
-          if (!result) return;
-          writeAvatar(result);
-          applyAvatarEverywhere(result);
-          if (typeof showToast === 'function') showToast('تم تحديث صورة الحساب.');
-        };
-        reader.readAsDataURL(file);
-        e.target.value = '';
-      });
-
-      document.body.appendChild(input);
-    }
-    return input;
-  }
-
-  function mountButtonsUnderAvatar() {
-    const profileView = document.getElementById('view-profile');
-    if (!profileView) return;
-
-    const fileInput = ensureDirectAvatarInput();
-    const avatarImg = profileView.querySelector('[data-user-avatar-img]');
-    const avatarAnchor =
-      (avatarImg && avatarImg.closest('button, div')) ||
-      profileView.querySelector('.flex.items-center.gap-4 > div:first-child') ||
-      profileView.querySelector('.surface-card');
-
-    if (!avatarAnchor) return;
-
-    let bar = document.getElementById('directAvatarButtonsBar');
-    if (!bar) {
-      bar = document.createElement('div');
-      bar.id = 'directAvatarButtonsBar';
-      bar.className = 'flex flex-wrap items-center gap-2 mt-2';
-
-      const changeBtn = document.createElement('button');
-      changeBtn.type = 'button';
-      changeBtn.id = 'directChangeAvatarBtn';
-      changeBtn.textContent = 'تغيير الصورة';
-      changeBtn.className = 'elevated-box px-3 py-1.5 rounded-xl text-xs font-semibold cursor-pointer hover:opacity-90 transition';
-      changeBtn.addEventListener('click', (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        fileInput.click();
-      });
-
-      const deleteBtn = document.createElement('button');
-      deleteBtn.type = 'button';
-      deleteBtn.id = 'directDeleteAvatarBtn';
-      deleteBtn.textContent = 'حذف الصورة';
-      deleteBtn.className = 'px-3 py-1.5 rounded-xl text-xs font-semibold cursor-pointer border border-rose-500/40 text-rose-400 hover:bg-rose-500/10 transition hidden';
-      deleteBtn.addEventListener('click', (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        writeAvatar('');
-        applyAvatarEverywhere('');
-        if (typeof showToast === 'function') showToast('تم حذف الصورة.');
-      });
-
-      bar.appendChild(changeBtn);
-      bar.appendChild(deleteBtn);
-
-      // وضع الأزرار تحت عنصر الصورة مباشرة
-      if (avatarAnchor.parentElement && avatarAnchor.parentElement.classList.contains('flex-col')) {
-        avatarAnchor.insertAdjacentElement('afterend', bar);
-      } else {
-        const stackWrapper = document.createElement('div');
-        stackWrapper.className = 'flex flex-col items-center shrink-0';
-        avatarAnchor.parentNode.insertBefore(stackWrapper, avatarAnchor);
-        stackWrapper.appendChild(avatarAnchor);
-        stackWrapper.appendChild(bar);
-      }
-    }
-
-    const current = readAvatar();
-    if (current && typeof state !== 'undefined' && state && state.profile && !state.profile.avatar) {
-      state.profile.avatar = current;
-    }
-    applyAvatarEverywhere(current);
-  }
-
-  document.addEventListener('DOMContentLoaded', () => {
-    mountButtonsUnderAvatar();
-    setTimeout(mountButtonsUnderAvatar, 300);
-  });
-
-  if (document.readyState === 'interactive' || document.readyState === 'complete') {
-    mountButtonsUnderAvatar();
-  }
-})();
-/* =====================================================================
-   تثبيت ترتيب القائمة الجانبية بشكل آمن (بدون حوسة عند الضغط)
-===================================================================== */
-(function () {
-  let isReorderingNav = false;
-
-  function applyCleanSidebarOrder() {
-    if (isReorderingNav) return;
-
-    const sampleBtn = document.querySelector('.nav-btn');
-    const nav = sampleBtn ? sampleBtn.parentElement : null;
-    if (!nav) return;
-
-    isReorderingNav = true;
-    try {
-      const allBtns = Array.from(nav.querySelectorAll('.nav-btn'));
-      if (!allBtns.length) return;
-
-      // ترتيب أساسي واضح يضع الحساني فوق بنك الأخطاء، والصفحة الشخصية فوق الإعدادات،
-      // مع الإبقاء على الاختبارات المحاكية والروابط في ترتيبها الطبيعي دون دفعها للأسفل
-      const preferredOrder = [
-        'dashboard',
-        'plan',
-        'hassani',
-        'mocks',
-        'links',
-        'mistakes',
-        'profile',
-        'settings'
-      ];
-
-      const map = new Map();
-      allBtns.forEach(btn => {
-        const key = btn.dataset.nav;
-        if (key && !map.has(key)) {
-          map.set(key, btn);
-        }
-      });
-
-      const orderedNodes = [];
-      preferredOrder.forEach(key => {
-        if (map.has(key)) {
-          orderedNodes.push(map.get(key));
-          map.delete(key);
-        }
-      });
-
-      // إضافة أي أزرار أخرى موجودة في القائمة بنفس ترتيبها الأصلي
-      allBtns.forEach(btn => {
-        if (map.has(btn.dataset.nav)) {
-          orderedNodes.push(btn);
-          map.delete(btn.dataset.nav);
-        }
-      });
-
-      // إعادة الإدراج فقط إذا كان الترتيب الحالي مختلفاً بالفعل
-      const currentOrder = Array.from(nav.querySelectorAll('.nav-btn'));
-      const isDifferent =
-        currentOrder.length !== orderedNodes.length ||
-        orderedNodes.some((node, idx) => currentOrder[idx] !== node);
-
-      if (isDifferent) {
-        orderedNodes.forEach(node => nav.appendChild(node));
-      }
-    } finally {
-      isReorderingNav = false;
-    }
-  }
-
-  document.addEventListener('DOMContentLoaded', () => {
-    applyCleanSidebarOrder();
-    setTimeout(applyCleanSidebarOrder, 200);
-  });
-
-  if (document.readyState === 'interactive' || document.readyState === 'complete') {
-    applyCleanSidebarOrder();
-  }
-
-  // مراقبة تغيرات القائمة فقط عند إضافة أو إزالة أزرار، وليس عند كل ضغطة
-  const sampleForObserver = document.querySelector('.nav-btn');
-  if (sampleForObserver && sampleForObserver.parentElement && typeof MutationObserver !== 'undefined') {
-    const observer = new MutationObserver((mutations) => {
-      if (isReorderingNav) return;
-      const structuralChange = mutations.some(m => m.type === 'childList' && (m.addedNodes.length > 0 || m.removedNodes.length > 0));
-      if (structuralChange) {
-        applyCleanSidebarOrder();
-      }
-    });
-    observer.observe(sampleForObserver.parentElement, { childList: true });
-  }
-})();
