@@ -10,6 +10,10 @@
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="css/style.css" />
   <style>
+    *, *::before, *::after {
+      box-sizing: border-box;
+    }
+
     /* تثبيت القائمة الجانبية على اليمين ومنع شمولها بالسكرول */
     #mainApp {
       position: relative;
@@ -28,6 +32,7 @@
         height: 100vh !important;
         margin: 0 !important;
         overflow-y: auto !important;
+        overflow-x: hidden !important;
         overscroll-behavior: contain;
         transform: translateX(0) !important;
         z-index: 40;
@@ -499,11 +504,11 @@
         <div id="mistakeSectionItems" class="space-y-4"></div>
       </section>
 
-      <!-- القسم 4: الصفحة الشخصية (بدون حقل الهدف + زر تسجيل خروج أحمر) -->
+      <!-- القسم 4: الصفحة الشخصية -->
       <section id="view-profile" class="hidden space-y-6 view-enter">
         <div class="surface-card rounded-2xl p-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
           <div class="flex items-center gap-4 min-w-0">
-            <div class="w-16 h-16 rounded-2xl subtle-box flex items-center justify-center overflow-hidden shrink-0 border" style="border-color: var(--accent-border);">
+            <div class="w-16 h-16 rounded-full subtle-box flex items-center justify-center overflow-hidden shrink-0 border" style="border-color: var(--accent-border);">
               <img data-user-avatar-img class="w-full h-full object-cover hidden" alt="الصورة الشخصية" />
               <span data-user-avatar-fallback class="text-xl font-bold" style="color: var(--accent-text);">م</span>
             </div>
