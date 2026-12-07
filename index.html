@@ -9,6 +9,65 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="css/style.css" />
+  <style>
+    *, *::before, *::after {
+      box-sizing: border-box;
+    }
+
+    /* تثبيت القائمة الجانبية على اليمين ومنع شمولها بالسكرول */
+    #mainApp {
+      position: relative;
+      min-height: 100vh;
+      overflow-x: clip !important;
+    }
+
+    @media (min-width: 1024px) {
+      #sidebar {
+        position: fixed !important;
+        top: 0 !important;
+        right: 0 !important;
+        bottom: 0 !important;
+        left: auto !important;
+        width: 17rem !important;
+        height: 100vh !important;
+        margin: 0 !important;
+        overflow-y: auto !important;
+        overflow-x: hidden !important;
+        overscroll-behavior: contain;
+        transform: translateX(0) !important;
+        z-index: 40;
+      }
+
+      #mainApp > main {
+        margin-right: 17rem !important;
+        width: calc(100% - 17rem) !important;
+        max-width: 82rem !important;
+      }
+    }
+
+    /* تكبير مريح للعناصر الرئيسية */
+    #mainApp main h1 {
+      font-size: clamp(1.7rem, 2.5vw, 2.25rem);
+      line-height: 1.3;
+    }
+
+    #mainApp main h2 {
+      font-size: clamp(1.2rem, 1.6vw, 1.4rem);
+    }
+
+    #mainApp main .surface-card {
+      padding: 1.4rem 1.6rem;
+    }
+
+    #mainApp main #daysRemainingNum,
+    #mainApp main #overallProgressText,
+    #mainApp main #profileCompletedLessonsCount,
+    #mainApp main #profileCompletedQuizzesCount,
+    #mainApp main #profileMistakesCount {
+      font-size: clamp(1.9rem, 2.7vw, 2.4rem);
+      line-height: 1.15;
+    }
+  </style>
 </head>
 <body class="min-h-screen overflow-x-hidden selection:bg-teal-500/20">
 
@@ -18,7 +77,7 @@
   </div>
 
   <!-- =========================================================
-1. شاشة التسجيل الأولي (تسجيل الدخول أولاً ثم إدخال البيانات)
+  1. شاشة التسجيل الأولي (تسجيل الدخول أولاً ثم إدخال البيانات)
   ========================================================== -->
   <div id="onboardingScreen" class="min-h-screen flex items-center justify-center p-4 sm:p-6">
     <div class="w-full max-w-xl surface-card rounded-2xl p-6 sm:p-8 shadow-sm view-enter space-y-6">
@@ -40,7 +99,7 @@
             type="button"
             id="emailTabLogin"
             onclick="setEmailAuthMode('login')"
-            class="flex-1 py-2 px-3 rounded-lg text-xs font-bold cursor-pointer"
+            class="flex-1 py-2.5 px-3 rounded-lg text-sm font-bold cursor-pointer"
           >
             تسجيل دخول
           </button>
@@ -48,7 +107,7 @@
             type="button"
             id="emailTabSignup"
             onclick="setEmailAuthMode('signup')"
-            class="flex-1 py-2 px-3 rounded-lg text-xs font-bold cursor-pointer"
+            class="flex-1 py-2.5 px-3 rounded-lg text-sm font-bold cursor-pointer"
           >
             إنشاء حساب
           </button>
@@ -61,7 +120,7 @@
             required
             autocomplete="email"
             placeholder="البريد الإلكتروني"
-            class="w-full min-w-0 max-w-full rounded-xl px-4 py-2.5 text-sm subtle-box"
+            class="w-full min-w-0 max-w-full rounded-xl px-4 py-3 text-sm subtle-box"
           />
           <input
             type="password"
@@ -70,12 +129,12 @@
             minlength="6"
             autocomplete="current-password"
             placeholder="كلمة المرور (6 أحرف على الأقل)"
-            class="w-full min-w-0 max-w-full rounded-xl px-4 py-2.5 text-sm subtle-box"
+            class="w-full min-w-0 max-w-full rounded-xl px-4 py-3 text-sm subtle-box"
           />
           <button
             type="submit"
             id="emailAuthSubmitBtn"
-            class="w-full accent-btn py-2.5 px-4 rounded-xl text-sm font-bold cursor-pointer"
+            class="w-full accent-btn py-3 px-4 rounded-xl text-sm font-bold cursor-pointer"
           >
             تسجيل الدخول
           </button>
@@ -89,7 +148,7 @@
           type="button"
           id="google-login-btn"
           class="w-full rounded-xl text-sm font-bold cursor-pointer"
-          style="display:block !important; height:44px !important; padding:0 16px !important; background-color:#ffffff !important; color:#3c4043 !important; border:1px solid #dadce0 !important;"
+          style="display:block !important; height:46px !important; padding:0 16px !important; background-color:#ffffff !important; color:#3c4043 !important; border:1px solid #dadce0 !important;"
         >
           <span style="display:flex !important; flex-direction:row !important; align-items:center !important; justify-content:center !important; gap:10px !important; width:100% !important; height:100% !important;">
             <svg width="20" height="20" viewBox="0 0 48 48" aria-hidden="true" style="display:block !important; flex:0 0 20px !important; position:static !important; margin:0 !important;">
@@ -105,7 +164,7 @@
         <button
           type="button"
           onclick="proceedToProfileSetup()"
-          class="w-full subtle-box py-2.5 px-4 rounded-xl text-xs font-semibold cursor-pointer"
+          class="w-full subtle-box py-2.5 px-4 rounded-xl text-xs sm:text-sm font-semibold cursor-pointer"
         >
           متابعة كزائر بدون حساب
         </button>
@@ -157,13 +216,13 @@
             <label class="block text-sm font-medium mb-1.5">اختر الخطة الدراسية</label>
             <input type="hidden" id="onboardingPlanInput" value="month" />
             <div class="grid grid-cols-3 gap-2" id="onboardingPlanSelector">
-              <button type="button" data-plan="month" onclick="selectOnboardingPlan('month')" class="ob-plan-btn accent-btn rounded-xl py-2.5 px-2 text-xs font-semibold cursor-pointer transition text-center">
+              <button type="button" data-plan="month" onclick="selectOnboardingPlan('month')" class="ob-plan-btn accent-btn rounded-xl py-2.5 px-2 text-xs sm:text-sm font-semibold cursor-pointer transition text-center">
                 خطة شهر
               </button>
-              <button type="button" data-plan="15days" onclick="selectOnboardingPlan('15days')" class="ob-plan-btn subtle-box rounded-xl py-2.5 px-2 text-xs font-semibold cursor-pointer transition text-center">
+              <button type="button" data-plan="15days" onclick="selectOnboardingPlan('15days')" class="ob-plan-btn subtle-box rounded-xl py-2.5 px-2 text-xs sm:text-sm font-semibold cursor-pointer transition text-center">
                 خطة 15 يوم
               </button>
-              <button type="button" data-plan="week" onclick="selectOnboardingPlan('week')" class="ob-plan-btn subtle-box rounded-xl py-2.5 px-2 text-xs font-semibold cursor-pointer transition text-center">
+              <button type="button" data-plan="week" onclick="selectOnboardingPlan('week')" class="ob-plan-btn subtle-box rounded-xl py-2.5 px-2 text-xs sm:text-sm font-semibold cursor-pointer transition text-center">
                 خطة أسبوع
               </button>
             </div>
@@ -204,9 +263,9 @@
   </div>
 
   <!-- =========================================================
-2. الهيكل الرئيسي للمنصة (شريط جانبي + صفحات)
+  2. الهيكل الرئيسي للمنصة (شريط جانبي مثبت على اليمين + صفحات)
   ========================================================== -->
-  <div id="mainApp" class="hidden min-h-screen flex flex-col lg:flex-row">
+  <div id="mainApp" class="hidden min-h-screen block">
 
     <!-- شريط علوي للجوال -->
     <header class="lg:hidden sticky top-0 z-30 flex items-center justify-between px-4 py-3 surface-card">
@@ -237,16 +296,16 @@
     <!-- طبقة خلفية للجوال -->
     <div id="sidebarBackdrop" class="fixed inset-0 z-30 bg-black/50 hidden lg:hidden"></div>
 
-    <!-- الشريط الجانبي الثابت -->
+    <!-- الشريط الجانبي الثابت على اليمين -->
     <aside
       id="sidebar"
-      class="fixed lg:sticky top-0 right-0 z-40 h-screen w-64 shrink-0 surface-card flex flex-col justify-between translate-x-full lg:translate-x-0 transition-transform duration-300"
+      class="fixed top-0 right-0 z-40 h-screen w-64 shrink-0 surface-card flex flex-col justify-between translate-x-full lg:translate-x-0 transition-transform duration-300"
       style="transition-timing-function: var(--ease-calm);"
     >
       <div class="p-4">
         <div class="flex items-center justify-between px-2 py-3 mb-4 border-b" style="border-color: var(--border-color);">
           <div>
-            <div class="font-bold text-base">منصة ستيب</div>
+            <div class="font-bold text-lg">منصة ستيب</div>
             <div class="text-xs mt-0.5" style="color: var(--text-muted);">قرامر • ريدنق • استماع</div>
           </div>
           <button id="closeSidebarBtn" type="button" class="lg:hidden p-1.5 rounded-lg subtle-box cursor-pointer" aria-label="إغلاق القائمة">
@@ -257,21 +316,21 @@
         </div>
 
         <nav class="space-y-1.5" aria-label="التنقل الرئيسي">
-          <button data-nav="dashboard" class="nav-btn w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm text-right cursor-pointer transition">
+          <button data-nav="dashboard" class="nav-btn w-full flex items-center gap-3 px-3.5 py-3 rounded-xl text-sm text-right cursor-pointer transition">
             <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
               <path stroke-linecap="round" stroke-linejoin="round" d="M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6" />
             </svg>
             <span>الرئيسية</span>
           </button>
 
-          <button data-nav="plan" class="nav-btn w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm text-right cursor-pointer transition">
+          <button data-nav="plan" class="nav-btn w-full flex items-center gap-3 px-3.5 py-3 rounded-xl text-sm text-right cursor-pointer transition">
             <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
               <path stroke-linecap="round" stroke-linejoin="round" d="M12 6.253v13m0-13C10.832 5.477 9.246 5 7.5 5S4.168 5.477 3 6.253v13C4.168 18.477 5.754 18 7.5 18s3.332.477 4.5 1.253m0-13C13.168 5.477 14.754 5 16.5 5c1.747 0 3.332.477 4.5 1.253v13C19.832 18.477 18.247 18 16.5 18c-1.746 0-3.332.477-4.5 1.253" />
             </svg>
             <span>الخطة والوحدات</span>
           </button>
 
-          <button data-nav="mistakes" class="nav-btn w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl text-sm text-right cursor-pointer transition">
+          <button data-nav="mistakes" class="nav-btn w-full flex items-center justify-between px-3.5 py-3 rounded-xl text-sm text-right cursor-pointer transition">
             <span class="flex items-center gap-3">
               <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
                 <path stroke-linecap="round" stroke-linejoin="round" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
@@ -281,14 +340,14 @@
             <span id="sidebarMistakesTotal" class="text-xs px-2 py-0.5 rounded-full elevated-box">0</span>
           </button>
 
-          <button data-nav="profile" class="nav-btn w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm text-right cursor-pointer transition">
+          <button data-nav="profile" class="nav-btn w-full flex items-center gap-3 px-3.5 py-3 rounded-xl text-sm text-right cursor-pointer transition">
             <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
               <path stroke-linecap="round" stroke-linejoin="round" d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" />
             </svg>
             <span>الصفحة الشخصية</span>
           </button>
 
-          <button data-nav="settings" class="nav-btn w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm text-right cursor-pointer transition">
+          <button data-nav="settings" class="nav-btn w-full flex items-center gap-3 px-3.5 py-3 rounded-xl text-sm text-right cursor-pointer transition">
             <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
               <path stroke-linecap="round" stroke-linejoin="round" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z" />
               <path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
@@ -301,29 +360,29 @@
       <div class="p-4 border-t" style="border-color: var(--border-color);">
         <div class="subtle-box rounded-xl p-3">
           <div class="text-xs" style="color: var(--text-muted);">موعد الاختبار</div>
-          <div id="sidebarExamDate" class="text-xs font-semibold mt-0.5">—</div>
+          <div id="sidebarExamDate" class="text-sm font-semibold mt-0.5">—</div>
         </div>
       </div>
     </aside>
 
     <!-- منطقة المحتوى الرئيسية -->
-    <main class="flex-1 min-w-0 p-4 sm:p-6 lg:p-8 max-w-6xl mx-auto w-full">
+    <main class="min-w-0 p-4 sm:p-6 lg:p-8 max-w-6xl mx-auto w-full">
 
       <!-- شريط أعلى يسار في الشاشات الكبيرة لفتح الصفحة الشخصية -->
       <div class="hidden lg:flex items-center justify-between mb-6">
         <button
           type="button"
           onclick="navigateTo('profile')"
-          class="elevated-box px-3.5 py-2 rounded-xl flex items-center gap-2.5 cursor-pointer hover:opacity-95 transition"
+          class="elevated-box px-4 py-2.5 rounded-xl flex items-center gap-2.5 cursor-pointer hover:opacity-95 transition"
           title="فتح الصفحة الشخصية"
         >
-          <span class="w-8 h-8 rounded-full subtle-box flex items-center justify-center overflow-hidden shrink-0 border" style="border-color: var(--accent-border);">
+          <span class="w-9 h-9 rounded-full subtle-box flex items-center justify-center overflow-hidden shrink-0 border" style="border-color: var(--accent-border);">
             <img data-user-avatar-img class="w-full h-full object-cover hidden" alt="صورة المستخدم" />
-            <span data-user-avatar-fallback class="text-xs font-bold" style="color: var(--accent-text);">م</span>
+            <span data-user-avatar-fallback class="text-sm font-bold" style="color: var(--accent-text);">م</span>
           </span>
-          <span class="text-xs font-bold" data-topbar-user-name>الصفحة الشخصية</span>
+          <span class="text-sm font-bold" data-topbar-user-name>الصفحة الشخصية</span>
         </button>
-        <span id="topbarAccountBadge" class="text-xs px-3 py-1 rounded-full subtle-box" style="color: var(--text-muted);">وضع الزائر</span>
+        <span id="topbarAccountBadge" class="text-xs sm:text-sm px-3.5 py-1.5 rounded-full subtle-box" style="color: var(--text-muted);">وضع الزائر</span>
       </div>
 
       <!-- القسم 1: الرئيسية -->
@@ -331,15 +390,15 @@
         <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
           <div>
             <h1 id="greetingTitle" class="text-2xl sm:text-3xl font-bold">مرحبا.</h1>
-            <p class="text-sm mt-1" style="color: var(--text-secondary);">
+            <p class="text-sm sm:text-base mt-1" style="color: var(--text-secondary);">
               متابعة موعد الاختبار، التقدم الكلي، ومهامك المجدولة لليوم • <span id="activePlanSubtitle" class="font-semibold" style="color: var(--accent-text);">خطة شهر</span>
             </p>
           </div>
           <div class="flex flex-wrap gap-2">
-            <button type="button" onclick="navigateTo('plan')" class="accent-btn px-4 py-2.5 rounded-xl text-xs sm:text-sm font-semibold cursor-pointer">
+            <button type="button" onclick="navigateTo('plan')" class="accent-btn px-5 py-2.5 rounded-xl text-sm font-semibold cursor-pointer">
               دخول الخطة والوحدات
             </button>
-            <button type="button" onclick="navigateTo('mistakes')" class="elevated-box px-4 py-2.5 rounded-xl text-xs sm:text-sm font-medium cursor-pointer">
+            <button type="button" onclick="navigateTo('mistakes')" class="elevated-box px-5 py-2.5 rounded-xl text-sm font-medium cursor-pointer">
               بنك الأخطاء
             </button>
           </div>
@@ -347,23 +406,23 @@
 
         <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
           <div class="surface-card rounded-2xl p-5">
-            <div class="text-xs font-medium" style="color: var(--text-muted);">المتبقي على الاختبار</div>
+            <div class="text-xs sm:text-sm font-medium" style="color: var(--text-muted);">المتبقي على الاختبار</div>
             <div class="flex items-baseline gap-2 mt-2">
               <span id="daysRemainingNum" class="text-3xl font-bold" style="color: var(--accent-text);">0</span>
-              <span id="daysRemainingLabel" class="text-sm" style="color: var(--text-secondary);">يوم</span>
+              <span id="daysRemainingLabel" class="text-sm sm:text-base" style="color: var(--text-secondary);">يوم</span>
             </div>
-            <div id="examDateCaption" class="text-xs mt-2" style="color: var(--text-muted);"></div>
+            <div id="examDateCaption" class="text-xs sm:text-sm mt-2" style="color: var(--text-muted);"></div>
           </div>
 
           <div class="surface-card rounded-2xl p-5 md:col-span-2">
             <div class="flex items-center justify-between">
-              <span class="text-xs font-medium" style="color: var(--text-muted);">نسبة التقدم العام</span>
-              <span id="overallProgressText" class="text-sm font-bold" style="color: var(--accent-text);">0%</span>
+              <span class="text-xs sm:text-sm font-medium" style="color: var(--text-muted);">نسبة التقدم العام</span>
+              <span id="overallProgressText" class="text-base font-bold" style="color: var(--accent-text);">0%</span>
             </div>
-            <div class="w-full h-3 rounded-full elevated-box overflow-hidden mt-3">
+            <div class="w-full h-3.5 rounded-full elevated-box overflow-hidden mt-3">
               <div id="overallProgressBar" class="h-full accent-bar rounded-full" style="width: 0%;"></div>
             </div>
-            <div id="progressBreakdown" class="flex flex-wrap gap-4 text-xs mt-3" style="color: var(--text-secondary);"></div>
+            <div id="progressBreakdown" class="flex flex-wrap gap-4 text-xs sm:text-sm mt-3" style="color: var(--text-secondary);"></div>
           </div>
         </div>
 
@@ -371,13 +430,13 @@
           <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
             <div>
               <h2 class="text-lg font-bold">مهام اليوم حسب الخطة</h2>
-              <p class="text-xs mt-0.5" style="color: var(--text-muted);">اختر أو بدّل خطتك الدراسية في أي وقت وسيتم تحديث جدولك فوراً</p>
+              <p class="text-xs sm:text-sm mt-0.5" style="color: var(--text-muted);">اختر أو بدّل خطتك الدراسية في أي وقت وسيتم تحديث جدولك فوراً</p>
             </div>
             <div class="flex flex-wrap items-center gap-2">
               <div class="inline-flex p-1 rounded-xl subtle-box gap-1">
-                <button type="button" data-dash-plan="month" onclick="changeStudyPlan('month')" class="dash-plan-btn px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer transition">خطة شهر</button>
-                <button type="button" data-dash-plan="15days" onclick="changeStudyPlan('15days')" class="dash-plan-btn px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer transition">خطة 15 يوم</button>
-                <button type="button" data-dash-plan="week" onclick="changeStudyPlan('week')" class="dash-plan-btn px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer transition">خطة أسبوع</button>
+                <button type="button" data-dash-plan="month" onclick="changeStudyPlan('month')" class="dash-plan-btn px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-semibold cursor-pointer transition">خطة شهر</button>
+                <button type="button" data-dash-plan="15days" onclick="changeStudyPlan('15days')" class="dash-plan-btn px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-semibold cursor-pointer transition">خطة 15 يوم</button>
+                <button type="button" data-dash-plan="week" onclick="changeStudyPlan('week')" class="dash-plan-btn px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-semibold cursor-pointer transition">خطة أسبوع</button>
               </div>
               <span id="todayTasksBadge" class="accent-badge text-xs font-medium px-3 py-1 rounded-full"></span>
             </div>
@@ -391,7 +450,7 @@
         <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
           <div>
             <h1 class="text-2xl font-bold">الخطة والوحدات</h1>
-            <p class="text-sm mt-1" style="color: var(--text-secondary);">اختر القسم، ثم اضغط على أي درس لفتح محتواه من تحته مباشرة وبدء الاختبار في صفحة مستقلة.</p>
+            <p class="text-sm sm:text-base mt-1" style="color: var(--text-secondary);">اختر القسم، ثم اضغط على أي درس لفتح محتواه من تحته مباشرة وبدء الاختبار في صفحة مستقلة.</p>
           </div>
         </div>
 
@@ -415,13 +474,13 @@
         <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
           <div>
             <h1 class="text-2xl font-bold">بنك الأخطاء</h1>
-            <p class="text-sm mt-1" style="color: var(--text-secondary);">أخطاؤك مصنفة حسب كل قسم بشكل مستقل؛ اختر القسم وتدرب على أسئلته فقط.</p>
+            <p class="text-sm sm:text-base mt-1" style="color: var(--text-secondary);">أخطاؤك مصنفة حسب كل قسم بشكل مستقل؛ اختر القسم وتدرب على أسئلته فقط.</p>
           </div>
           <button
             id="startSectionMistakeQuizBtn"
             type="button"
             onclick="launchMistakeSectionQuiz()"
-            class="accent-btn px-4 py-2.5 rounded-xl text-xs sm:text-sm font-semibold cursor-pointer"
+            class="accent-btn px-5 py-2.5 rounded-xl text-xs sm:text-sm font-semibold cursor-pointer"
           >
             بدء كويز أخطاء القسم
           </button>
@@ -445,11 +504,11 @@
         <div id="mistakeSectionItems" class="space-y-4"></div>
       </section>
 
-<!-- القسم 4: الصفحة الشخصية (بدون حقل الهدف + زر تسجيل خروج أحمر) -->
+      <!-- القسم 4: الصفحة الشخصية -->
       <section id="view-profile" class="hidden space-y-6 view-enter">
         <div class="surface-card rounded-2xl p-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
           <div class="flex items-center gap-4 min-w-0">
-            <div class="w-16 h-16 rounded-2xl subtle-box flex items-center justify-center overflow-hidden shrink-0 border" style="border-color: var(--accent-border);">
+            <div class="w-16 h-16 rounded-full subtle-box flex items-center justify-center overflow-hidden shrink-0 border" style="border-color: var(--accent-border);">
               <img data-user-avatar-img class="w-full h-full object-cover hidden" alt="الصورة الشخصية" />
               <span data-user-avatar-fallback class="text-xl font-bold" style="color: var(--accent-text);">م</span>
             </div>
@@ -465,14 +524,14 @@
           </div>
 
           <div class="flex flex-wrap gap-2 shrink-0">
-            <button type="button" onclick="syncProgressNow()" class="accent-btn px-4 py-2 rounded-xl text-xs font-semibold cursor-pointer">
+            <button type="button" onclick="syncProgressNow()" class="accent-btn px-4 py-2.5 rounded-xl text-xs sm:text-sm font-semibold cursor-pointer">
               مزامنة الآن
             </button>
             <button
               id="logout-btn"
               type="button"
               style="display:inline-flex !important; align-items:center !important; justify-content:center !important; background-color:#dc2626 !important; color:#ffffff !important; border:1px solid #ef4444 !important;"
-              class="px-4 py-2 rounded-xl text-xs font-bold cursor-pointer hover:opacity-90 transition"
+              class="px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold cursor-pointer hover:opacity-90 transition"
             >
               تسجيل الخروج
             </button>
@@ -481,15 +540,15 @@
 
         <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
           <div class="surface-card rounded-2xl p-4">
-            <div class="text-xs" style="color: var(--text-muted);">الدروس المنجزة</div>
+            <div class="text-xs sm:text-sm" style="color: var(--text-muted);">الدروس المنجزة</div>
             <div id="profileCompletedLessonsCount" class="text-2xl font-bold mt-1" style="color: var(--accent-text);">0</div>
           </div>
           <div class="surface-card rounded-2xl p-4">
-            <div class="text-xs" style="color: var(--text-muted);">الكويزات المحلولة</div>
+            <div class="text-xs sm:text-sm" style="color: var(--text-muted);">الكويزات المحلولة</div>
             <div id="profileCompletedQuizzesCount" class="text-2xl font-bold mt-1" style="color: var(--accent-text);">0</div>
           </div>
           <div class="surface-card rounded-2xl p-4">
-            <div class="text-xs" style="color: var(--text-muted);">إجمالي الأخطاء المسجلة</div>
+            <div class="text-xs sm:text-sm" style="color: var(--text-muted);">إجمالي الأخطاء المسجلة</div>
             <div id="profileMistakesCount" class="text-2xl font-bold mt-1" style="color: var(--accent-text);">0</div>
           </div>
         </div>
@@ -498,23 +557,38 @@
           <h2 class="text-base font-bold">تخصيص الصورة والبيانات</h2>
 
           <div class="space-y-3">
-            <span class="block text-xs font-semibold" style="color: var(--text-secondary);">اضغط على الصورة لتغييرها أو حذفها</span>
-            <div id="profileAvatarInteractiveSlot" class="relative inline-flex items-center gap-3"></div>
+            <label class="block text-xs sm:text-sm font-semibold" style="color: var(--text-secondary);">تغيير الصورة الشخصية</label>
+            <div class="flex flex-wrap items-center gap-3">
+              <label class="elevated-box px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold cursor-pointer hover:opacity-90">
+                <span>رفع صورة من الجهاز</span>
+                <input id="profileAvatarUpload" type="file" accept="image/*" class="hidden" onchange="handleAvatarFileUpload(event)" />
+              </label>
+              <button type="button" onclick="resetCustomAvatar()" class="subtle-box px-3.5 py-2 rounded-xl text-xs sm:text-sm font-medium cursor-pointer">
+                إزالة الصورة
+              </button>
+            </div>
+
+            <div class="flex flex-wrap gap-2 pt-1">
+              <button type="button" onclick="pickPresetAvatar('🚀')" class="elevated-box px-3 py-1.5 rounded-xl text-xs sm:text-sm cursor-pointer">🚀 صاروخ</button>
+              <button type="button" onclick="pickPresetAvatar('🎯')" class="elevated-box px-3 py-1.5 rounded-xl text-xs sm:text-sm cursor-pointer">🎯 هدف</button>
+              <button type="button" onclick="pickPresetAvatar('📚')" class="elevated-box px-3 py-1.5 rounded-xl text-xs sm:text-sm cursor-pointer">📚 مذاكرة</button>
+              <button type="button" onclick="pickPresetAvatar('⚡')" class="elevated-box px-3 py-1.5 rounded-xl text-xs sm:text-sm cursor-pointer">⚡ تركيز</button>
+            </div>
           </div>
 
           <form id="profilePageForm" class="pt-4 border-t grid grid-cols-1 sm:grid-cols-2 gap-4" style="border-color: var(--border-color);">
             <div class="min-w-0">
-              <label for="profileNameInput" class="block text-xs mb-1" style="color: var(--text-muted);">الاسم</label>
+              <label for="profileNameInput" class="block text-xs sm:text-sm mb-1" style="color: var(--text-muted);">الاسم</label>
               <input id="profileNameInput" type="text" required class="w-full min-w-0 max-w-full rounded-xl px-3.5 py-2.5 text-sm outline-none subtle-box" />
             </div>
 
             <div class="min-w-0">
-              <label for="profileExamDateInput" class="block text-xs mb-1" style="color: var(--text-muted);">موعد الاختبار</label>
+              <label for="profileExamDateInput" class="block text-xs sm:text-sm mb-1" style="color: var(--text-muted);">موعد الاختبار</label>
               <input id="profileExamDateInput" type="date" required class="w-full min-w-0 max-w-full rounded-xl px-3.5 py-2.5 text-sm outline-none subtle-box" />
             </div>
 
             <div class="sm:col-span-2 min-w-0">
-              <label for="profilePlanSelect" class="block text-xs mb-1" style="color: var(--text-muted);">الخطة الدراسية</label>
+              <label for="profilePlanSelect" class="block text-xs sm:text-sm mb-1" style="color: var(--text-muted);">الخطة الدراسية</label>
               <select id="profilePlanSelect" class="w-full min-w-0 max-w-full rounded-xl px-3.5 py-2.5 text-sm outline-none subtle-box">
                 <option value="month">خطة شهر (30 يوم)</option>
                 <option value="15days">خطة 15 يوم</option>
@@ -524,7 +598,7 @@
             </div>
 
             <div class="sm:col-span-2 pt-1">
-              <button type="submit" class="accent-btn w-full py-2.5 px-4 rounded-xl text-sm font-semibold cursor-pointer">
+              <button type="submit" class="accent-btn w-full py-3 px-4 rounded-xl text-sm font-semibold cursor-pointer">
                 حفظ التعديلات الشخصية
               </button>
             </div>
@@ -536,7 +610,7 @@
       <section id="view-settings" class="hidden space-y-6 view-enter">
         <div>
           <h1 class="text-2xl font-bold">الإعدادات</h1>
-          <p class="text-sm mt-1" style="color: var(--text-secondary);">التحكم بالمظهر والألوان، نقل التقدم بين الأجهزة، وإدارة البيانات.</p>
+          <p class="text-sm sm:text-base mt-1" style="color: var(--text-secondary);">التحكم بالمظهر والألوان، نقل التقدم بين الأجهزة، وإدارة البيانات.</p>
         </div>
 
         <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
@@ -544,7 +618,7 @@
             <h2 class="text-base font-bold">المظهر والألوان</h2>
 
             <div>
-              <label class="block text-xs font-medium mb-2" style="color: var(--text-secondary);">الوضع العام</label>
+              <label class="block text-xs sm:text-sm font-medium mb-2" style="color: var(--text-secondary);">الوضع العام</label>
               <div class="grid grid-cols-2 gap-3">
                 <button type="button" id="modeDarkBtn" onclick="setThemeMode('dark')" class="py-3 px-4 rounded-xl text-sm font-medium subtle-box cursor-pointer transition">
                   الوضع الداكن (افتراضي)
@@ -556,34 +630,34 @@
             </div>
 
             <div>
-              <label class="block text-xs font-medium mb-2" style="color: var(--text-secondary);">لون المنصة (يندمج تلقائياً مع الخلفية والأزرار)</label>
+              <label class="block text-xs sm:text-sm font-medium mb-2" style="color: var(--text-secondary);">لون المنصة (يندمج تلقائياً مع الخلفية والأزرار)</label>
               <div class="flex flex-wrap gap-2 mb-3" id="colorPresets"></div>
               <div class="flex items-center gap-3 pt-1">
-                <label for="customColorPicker" class="text-xs" style="color: var(--text-secondary);">لون مخصص:</label>
+                <label for="customColorPicker" class="text-xs sm:text-sm" style="color: var(--text-secondary);">لون مخصص:</label>
                 <input id="customColorPicker" type="color" class="w-10 h-10 rounded-lg cursor-pointer bg-transparent border-0" oninput="setAccentColor(this.value)" />
                 <span id="currentHexLabel" class="text-xs font-mono uppercase elevated-box px-2.5 py-1 rounded-lg"></span>
               </div>
             </div>
 
             <form id="settingsProfileForm" class="pt-4 border-t space-y-3.5" style="border-color: var(--border-color);">
-              <div class="text-xs font-bold" style="color: var(--text-secondary);">البيانات الشخصية</div>
+              <div class="text-xs sm:text-sm font-bold" style="color: var(--text-secondary);">البيانات الشخصية</div>
               <div class="min-w-0">
-                <label for="settingsNameInput" class="block text-xs mb-1" style="color: var(--text-muted);">الاسم</label>
+                <label for="settingsNameInput" class="block text-xs sm:text-sm mb-1" style="color: var(--text-muted);">الاسم</label>
                 <input id="settingsNameInput" type="text" required class="w-full min-w-0 max-w-full rounded-xl px-3.5 py-2.5 text-sm outline-none subtle-box" />
               </div>
               <div class="min-w-0">
-                <label for="settingsDateInput" class="block text-xs mb-1" style="color: var(--text-muted);">موعد الاختبار</label>
+                <label for="settingsDateInput" class="block text-xs sm:text-sm mb-1" style="color: var(--text-muted);">موعد الاختبار</label>
                 <input id="settingsDateInput" type="date" required class="w-full min-w-0 max-w-full rounded-xl px-3.5 py-2.5 text-sm outline-none subtle-box" />
               </div>
               <div class="min-w-0">
-                <label for="settingsPlanSelect" class="block text-xs mb-1" style="color: var(--text-muted);">الخطة الدراسية (يمكنك التبديل بينها في أي وقت)</label>
+                <label for="settingsPlanSelect" class="block text-xs sm:text-sm mb-1" style="color: var(--text-muted);">الخطة الدراسية (يمكنك التبديل بينها في أي وقت)</label>
                 <select id="settingsPlanSelect" class="w-full min-w-0 max-w-full rounded-xl px-3.5 py-2.5 text-sm outline-none subtle-box">
                   <option value="month">خطة شهر (30 يوم)</option>
                   <option value="15days">خطة 15 يوم</option>
                   <option value="week">خطة أسبوع (7 أيام)</option>
                 </select>
               </div>
-              <button type="submit" class="accent-btn w-full py-2.5 px-4 rounded-xl text-sm font-semibold cursor-pointer">
+              <button type="submit" class="accent-btn w-full py-3 px-4 rounded-xl text-sm font-semibold cursor-pointer">
                 حفظ البيانات
               </button>
             </form>
@@ -593,16 +667,16 @@
             <div class="surface-card rounded-2xl p-5 sm:p-6 space-y-4 overflow-hidden">
               <div>
                 <h2 class="text-base font-bold">نقل التقدم بين الأجهزة</h2>
-                <p class="text-xs mt-1 leading-relaxed" style="color: var(--text-secondary);">
+                <p class="text-xs sm:text-sm mt-1 leading-relaxed" style="color: var(--text-secondary);">
                   انسخ كود التقدم من هذا الجهاز والصقه في جهاز آخر لاستعادة اسمك، موعد اختبارك، الدروس المنجزة، وبنك الأخطاء.
                 </p>
               </div>
 
               <div class="flex flex-wrap gap-2">
-                <button type="button" onclick="generateTransferCode()" class="accent-btn px-4 py-2 rounded-xl text-xs font-semibold cursor-pointer">
+                <button type="button" onclick="generateTransferCode()" class="accent-btn px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold cursor-pointer">
                   توليد كود التقدم
                 </button>
-                <button type="button" onclick="copyTransferCode()" class="elevated-box px-4 py-2 rounded-xl text-xs font-semibold cursor-pointer">
+                <button type="button" onclick="copyTransferCode()" class="elevated-box px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold cursor-pointer">
                   نسخ الكود
                 </button>
               </div>
@@ -616,7 +690,7 @@
               ></textarea>
 
               <div class="pt-3 border-t space-y-2.5" style="border-color: var(--border-color);">
-                <label for="importTransferCodeBox" class="block text-xs font-medium" style="color: var(--text-secondary);">لصق كود تقدم من جهاز آخر</label>
+                <label for="importTransferCodeBox" class="block text-xs sm:text-sm font-medium" style="color: var(--text-secondary);">لصق كود تقدم من جهاز آخر</label>
                 <textarea
                   id="importTransferCodeBox"
                   rows="2"
@@ -626,7 +700,7 @@
                 <button
                   type="button"
                   onclick="importProgressFromInput('importTransferCodeBox')"
-                  class="elevated-box w-full py-2.5 px-4 rounded-xl text-xs font-semibold cursor-pointer"
+                  class="elevated-box w-full py-2.5 px-4 rounded-xl text-xs sm:text-sm font-semibold cursor-pointer"
                 >
                   تطبيق واستعادة التقدم
                 </button>
@@ -636,13 +710,13 @@
             <div class="surface-card rounded-2xl p-5 sm:p-6 space-y-4 border border-rose-500/30 overflow-hidden">
               <div>
                 <h2 class="text-base font-bold text-rose-500">إعادة ضبط التقدم والبيانات</h2>
-                <p class="text-xs mt-1 leading-relaxed" style="color: var(--text-secondary);">
+                <p class="text-xs sm:text-sm mt-1 leading-relaxed" style="color: var(--text-secondary);">
                   لمنع المسح بالخطأ، اكتب الرمز الظاهر أمامك تماماً لتأكيد مسح جميع البيانات من هذا المتصفح.
                 </p>
               </div>
 
               <div class="subtle-box rounded-xl p-3.5 flex items-center justify-between">
-                <span class="text-xs" style="color: var(--text-muted);">رمز التأكيد المطلوب:</span>
+                <span class="text-xs sm:text-sm" style="color: var(--text-muted);">رمز التأكيد المطلوب:</span>
                 <span id="resetVerificationCodeDisplay" class="font-mono text-sm font-bold tracking-widest px-3 py-1 rounded-lg elevated-box select-all"></span>
               </div>
 
@@ -659,7 +733,7 @@
               <button
                 type="button"
                 onclick="confirmResetWithCode()"
-                class="w-full py-2.5 px-4 rounded-xl text-xs font-semibold border border-rose-500/50 text-rose-500 hover:bg-rose-500/10 transition cursor-pointer"
+                class="w-full py-2.5 px-4 rounded-xl text-xs sm:text-sm font-semibold border border-rose-500/50 text-rose-500 hover:bg-rose-500/10 transition cursor-pointer"
               >
                 تأكيد ومسح جميع البيانات
               </button>
@@ -680,7 +754,7 @@
               href="https://t.me/STEP_5117"
               target="_blank"
               rel="noopener noreferrer"
-              class="elevated-box px-3.5 py-2 rounded-xl text-xs font-semibold inline-flex items-center gap-2 hover:opacity-90 transition"
+              class="elevated-box px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold inline-flex items-center gap-2 hover:opacity-90 transition"
             >
               <svg class="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="#26A5E4" aria-hidden="true">
                 <path d="M11.944 0A12 12 0 0 0 0 12a12 12 0 0 0 12 12 12 12 0 0 0 12-12A12 12 0 0 0 12 0a12 12 0 0 0-.056 0zm4.962 7.224c.1-.002.321.023.465.14a.506.506 0 0 1 .171.325c.016.093.036.306.02.472-.18 1.898-.962 6.502-1.36 8.627-.168.9-.499 1.201-.82 1.23-.696.065-1.225-.46-1.9-.902-1.056-.693-1.653-1.124-2.678-1.8-1.185-.78-.417-1.21.258-1.91.177-.184 3.247-2.977 3.307-3.23.007-.032.014-.15-.056-.212s-.174-.041-.249-.024c-.106.024-1.793 1.14-5.061 3.345-.48.33-.913.49-1.302.48-.428-.008-1.252-.241-1.865-.44-.752-.245-1.349-.374-1.297-.789.027-.216.325-.437.893-.663 3.498-1.524 5.83-2.529 6.998-3.014 3.332-1.386 4.025-1.627 4.476-1.635z"/>
@@ -692,7 +766,7 @@
               href="https://t.me/iihatem49"
               target="_blank"
               rel="noopener noreferrer"
-              class="elevated-box px-3.5 py-2 rounded-xl text-xs font-semibold inline-flex items-center gap-2 hover:opacity-90 transition"
+              class="elevated-box px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold inline-flex items-center gap-2 hover:opacity-90 transition"
             >
               <svg class="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="#26A5E4" aria-hidden="true">
                 <path d="M11.944 0A12 12 0 0 0 0 12a12 12 0 0 0 12 12 12 12 0 0 0 12-12A12 12 0 0 0 12 0a12 12 0 0 0-.056 0zm4.962 7.224c.1-.002.321.023.465.14a.506.506 0 0 1 .171.325c.016.093.036.306.02.472-.18 1.898-.962 6.502-1.36 8.627-.168.9-.499 1.201-.82 1.23-.696.065-1.225-.46-1.9-.902-1.056-.693-1.653-1.124-2.678-1.8-1.185-.78-.417-1.21.258-1.91.177-.184 3.247-2.977 3.307-3.23.007-.032.014-.15-.056-.212s-.174-.041-.249-.024c-.106.024-1.793 1.14-5.061 3.345-.48.33-.913.49-1.302.48-.428-.008-1.252-.241-1.865-.44-.752-.245-1.349-.374-1.297-.789.027-.216.325-.437.893-.663 3.498-1.524 5.83-2.529 6.998-3.014 3.332-1.386 4.025-1.627 4.476-1.635z"/>
@@ -704,13 +778,13 @@
               href="https://wa.me/966548259577"
               target="_blank"
               rel="noopener noreferrer"
-              class="elevated-box px-3.5 py-2 rounded-xl text-xs font-semibold inline-flex items-center gap-2 hover:opacity-90 transition"
+              class="elevated-box px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold inline-flex items-center gap-2 hover:opacity-90 transition"
             >
               <span>واتساب: 0548259577</span>
             </a>
           </div>
 
-          <div class="subtle-box rounded-xl px-3.5 py-2.5 text-xs leading-relaxed" style="color: var(--text-muted);">
+          <div class="subtle-box rounded-xl px-3.5 py-2.5 text-xs sm:text-sm leading-relaxed" style="color: var(--text-muted);">
             تنبيه: تم برمجة وتطوير هذه المنصة بمساعدة الذكاء الاصطناعي (AI)، ففي حال وجود أي خطأ أرجو التواصل معي.
           </div>
         </div>
@@ -720,7 +794,7 @@
   </div>
 
   <!-- =========================================================
-3. صفحة / نافذة الاختبار المستقلة (Standalone Quiz Runner)
+  3. صفحة / نافذة الاختبار المستقلة (Standalone Quiz Runner)
   ========================================================== -->
   <div id="quizRunnerModal" class="fixed inset-0 z-50 hidden overflow-y-auto" style="background-color: var(--bg-app);">
     <div class="min-h-screen flex flex-col justify-between max-w-4xl mx-auto p-4 sm:p-6 lg:p-8">
