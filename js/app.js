@@ -290,17 +290,21 @@ async function handleEmailPasswordSubmit(e) {
 }
 
 async function signOutUser() {
-  if (!sbClient) return;
-
-  const { error } = await sbClient.auth.signOut();
-  if (error) {
-    console.error('فشل تسجيل الخروج:', error.message);
-    showToast('تعذر تسجيل الخروج.');
-  } else {
-    guestEnteredSetup = false;
-    updateAuthUI(null);
-    showToast('تم تسجيل الخروج؛ بياناتك المحلية محفوظة على الجهاز.');
+  if (sbClient) {
+    const { error } = await sbClient.auth.signOut();
+    if (error) {
+      console.error('فشل تسجيل الخروج:', error.message);
+    }
   }
+
+  currentUser = null;
+  guestEnteredSetup = false;
+  state.onboarded = false;
+  saveState();
+  updateAuthUI(null);
+  syncScreens();
+  setOnboardingStep('auth');
+  showToast('تم تسجيل الخروج والعودة إلى شاشة التسجيل الأولي.');
 }
 
 function setOnboardingStep(stepName) {
@@ -328,27 +332,40 @@ function backToAuthGate() {
   setOnboardingStep('auth');
 }
 
-function updateAuthUI(user) {
-  const statusEl = document.getElementById('auth-status');
-  const loginBtn = document.getElementById('google-login-btn');
-  const logoutBtn = document.getElementById('logout-btn');
-
-  if (user) {
-    guestEnteredSetup = true;
-  }
-
-  if (statusEl) {
-    statusEl.textContent = user ? (user.email || 'حساب متصل') : 'وضع الزائر (محلي)';
-  }
-  if (loginBtn) {
-    loginBtn.style.display = user ? 'none' : 'flex';
-  }
-  if (logoutBtn) {
-    logoutBtn.style.display = user ? 'block' : 'none';
-  }
-
+function renderProfileSection() {
   renderProfileAvatarBadges();
-  setOnboardingStep(user || guestEnteredSetup ? 'profile' : 'auth');
+
+  const nameEl = document.getElementById('profileDisplayName');
+  const accBadgeEl = document.getElementById('profileAccountTypeBadge');
+  const lessonsEl = document.getElementById('profileCompletedLessonsCount');
+  const quizzesEl = document.getElementById('profileCompletedQuizzesCount');
+  const mistakesEl = document.getElementById('profileMistakesCount');
+
+  if (nameEl) nameEl.textContent = (state.profile?.name || '').trim() || 'بطل ستيب';
+  if (accBadgeEl) {
+    accBadgeEl.textContent = currentUser ? (currentUser.email || 'حساب متصل') : 'وضع الزائر';
+  }
+  if (lessonsEl) lessonsEl.textContent = state.completedLessons.length;
+  if (quizzesEl) quizzesEl.textContent = state.completedQuizzes.length;
+  if (mistakesEl) {
+    mistakesEl.textContent =
+      (state.mistakes.grammar?.length || 0) +
+      (state.mistakes.reading?.length || 0) +
+      (state.mistakes.listening?.length || 0);
+  }
+
+  const pName = document.getElementById('profileNameInput');
+  const pDate = document.getElementById('profileExamDateInput');
+  const pPlan = document.getElementById('profilePlanSelect');
+
+  if (pName && document.activeElement !== pName) pName.value = state.profile.name || '';
+  if (pDate && document.activeElement !== pDate) pDate.value = state.profile.examDate || '';
+  if (pPlan && document.activeElement !== pPlan) pPlan.value = state.profile.plan || 'month';
+}
+  renderProfileAvatarBadges();
+  if (!state.onboarded) {
+    setOnboardingStep(user || guestEnteredSetup ? 'profile' : 'auth');
+  }
 }
 
 async function initAuthAndCloudSync() {
