@@ -15,6 +15,7 @@ let cloudSyncTimer = null;
 let guestEnteredSetup = false;
 let forceAuthGateScreen = false;
 let authMode = 'login'; // 'login' | 'signup'
+let avatarMenuOpen = false;
 
 if (window.supabase && typeof window.supabase.createClient === 'function') {
   sbClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
@@ -115,7 +116,7 @@ async function saveProgressToCloud(progressData) {
   const clean = sanitizeStateObject(progressData);
   persistStateLocally(clean);
 
-  if (!sbClient || !currentUser || isSyncingFromCloud || isSigningOut) return;
+  if (!sbClient || !currentUser || isSyncingFromCloud) return;
 
   const { error } = await sbClient
     .from('user_progress')
@@ -137,12 +138,12 @@ function scheduleCloudSave(progressData) {
   const clean = sanitizeStateObject(progressData);
   persistStateLocally(clean);
 
-  if (!sbClient || !currentUser || isSyncingFromCloud || isSigningOut) return;
+  if (!sbClient || !currentUser || isSyncingFromCloud) return;
 
   clearTimeout(cloudSyncTimer);
   cloudSyncTimer = setTimeout(() => {
     saveProgressToCloud(clean);
-  }, 100);
+  }, 150);
 }
 
 async function loadCloudProgress(userId) {
@@ -191,22 +192,48 @@ async function applyCloudProgressToPlatform(user) {
       state = normalized;
       forceAuthGateScreen = false;
       persistStateLocally(state);
+      applyAppearance();
+      renderUserAvatars();
+      syncScreens();
     } else {
-      state = sanitizeStateObject({
-        ...state,
-        onboarded: true,
-        profile: {
-          ...state.profile,
-          name: state.profile.name || (user.email ? user.email.split('@')[0] : '')
-        }
-      });
-      forceAuthGateScreen = false;
-      persistStateLocally(state);
-    }
+      const hasCurrentProgress = Boolean(
+        state &&
+        (
+          state.onboarded ||
+          (state.profile && state.profile.name) ||
+          (state.profile && state.profile.avatar) ||
+          state.completedLessons.length ||
+          state.completedQuizzes.length ||
+          (state.mistakes.grammar?.length || 0) ||
+          (state.mistakes.reading?.length || 0) ||
+          (state.mistakes.listening?.length || 0)
+        )
+      );
 
-    applyAppearance();
-    renderUserAvatars();
-    syncScreens();
+      if (hasCurrentProgress) {
+        if (!state.profile.name && user.email) {
+          state.profile.name = user.email.split('@')[0];
+        }
+        state.onboarded = true;
+        forceAuthGateScreen = false;
+        isSyncingFromCloud = false;
+        await saveProgressToCloud(state);
+        applyAppearance();
+        renderUserAvatars();
+        syncScreens();
+      } else {
+        state = getDefaultState();
+        if (user.email) {
+          state.profile.name = user.email.split('@')[0];
+        }
+        forceAuthGateScreen = false;
+        guestEnteredSetup = true;
+        persistStateLocally(state);
+        applyAppearance();
+        renderUserAvatars();
+        syncScreens();
+      }
+    }
   } finally {
     isSyncingFromCloud = false;
   }
@@ -252,10 +279,10 @@ function setEmailAuthMode(mode) {
   const submitBtn = document.getElementById('emailAuthSubmitBtn');
 
   if (loginTab) {
-    loginTab.className = `flex-1 py-2.5 px-3 rounded-lg text-sm font-bold cursor-pointer transition ${authMode === 'login' ? 'accent-btn' : 'subtle-box'}`;
+    loginTab.className = `flex-1 py-2 px-3 rounded-lg text-xs font-bold cursor-pointer transition ${authMode === 'login' ? 'accent-btn' : 'subtle-box'}`;
   }
   if (signupTab) {
-    signupTab.className = `flex-1 py-2.5 px-3 rounded-lg text-sm font-bold cursor-pointer transition ${authMode === 'signup' ? 'accent-btn' : 'subtle-box'}`;
+    signupTab.className = `flex-1 py-2 px-3 rounded-lg text-xs font-bold cursor-pointer transition ${authMode === 'signup' ? 'accent-btn' : 'subtle-box'}`;
   }
   if (submitBtn) {
     submitBtn.textContent = authMode === 'signup' ? 'إنشاء حساب جديد' : 'تسجيل الدخول';
@@ -363,6 +390,7 @@ async function signOutUser(event) {
   }
 
   forceAuthGateScreen = true;
+  avatarMenuOpen = false;
   currentUser = null;
   guestEnteredSetup = false;
 
@@ -533,7 +561,7 @@ async function initAuthAndCloudSync() {
   });
 }
 
-// ================= إدارة الصورة الشخصية والتفاعل مع الدائرة =================
+// ================= إدارة الصورة الشخصية =================
 function getUserInitial() {
   const name = (state?.profile?.name || currentUser?.email || 'م').trim();
   return name ? name.charAt(0).toUpperCase() : 'م';
@@ -544,10 +572,13 @@ function renderUserAvatars() {
   const initial = getUserInitial();
 
   document.querySelectorAll('[data-user-avatar-img]').forEach((img) => {
-    const parentCircle = img.closest('.rounded-full') || img.parentElement;
+    const parentCircle = img.closest('.rounded-full, .rounded-2xl') || img.parentElement;
     if (parentCircle) {
       parentCircle.classList.remove('hidden');
-      parentCircle.classList.add('rounded-full');
+      if (!parentCircle.style.width && !parentCircle.className.includes('w-')) {
+        parentCircle.style.width = '64px';
+        parentCircle.style.height = '64px';
+      }
     }
 
     if (avatarValue && (avatarValue.startsWith('data:image') || avatarValue.startsWith('http'))) {
@@ -562,10 +593,9 @@ function renderUserAvatars() {
   });
 
   document.querySelectorAll('[data-user-avatar-fallback]').forEach((span) => {
-    const parentCircle = span.closest('.rounded-full') || span.parentElement;
+    const parentCircle = span.closest('.rounded-full, .rounded-2xl') || span.parentElement;
     if (parentCircle) {
       parentCircle.classList.remove('hidden');
-      parentCircle.classList.add('rounded-full');
     }
 
     if (avatarValue && !avatarValue.startsWith('data:image') && !avatarValue.startsWith('http')) {
@@ -605,6 +635,7 @@ function handleAvatarFileUpload(event) {
   const reader = new FileReader();
   reader.onload = () => {
     state.profile.avatar = String(reader.result || '');
+    avatarMenuOpen = false;
     saveState();
     renderUserAvatars();
     showToast('تم تحديث الصورة الشخصية.');
@@ -615,6 +646,7 @@ function handleAvatarFileUpload(event) {
 
 function pickPresetAvatar(emoji) {
   state.profile.avatar = emoji;
+  avatarMenuOpen = false;
   saveState();
   renderUserAvatars();
   showToast('تم اختيار الرمز للصورة الشخصية.');
@@ -622,95 +654,10 @@ function pickPresetAvatar(emoji) {
 
 function resetCustomAvatar() {
   state.profile.avatar = '';
+  avatarMenuOpen = false;
   saveState();
   renderUserAvatars();
   showToast('تم حذف الصورة الشخصية.');
-}
-
-function setupInteractiveAvatarUI() {
-  const profileTopAvatar = document.querySelector('#view-profile [data-user-avatar-fallback]')?.parentElement;
-  if (profileTopAvatar && !profileTopAvatar.dataset.avatarInteractive) {
-    profileTopAvatar.dataset.avatarInteractive = '1';
-    profileTopAvatar.classList.remove('rounded-2xl');
-    profileTopAvatar.classList.add('rounded-full', 'relative', 'cursor-pointer');
-    profileTopAvatar.style.width = '72px';
-    profileTopAvatar.style.height = '72px';
-    profileTopAvatar.style.overflow = 'visible';
-    profileTopAvatar.title = 'اضغط لتغيير أو حذف الصورة';
-
-    const imgEl = profileTopAvatar.querySelector('[data-user-avatar-img]');
-    if (imgEl) imgEl.classList.add('rounded-full');
-
-    const badge = document.createElement('span');
-    badge.innerHTML = '📷';
-    badge.style.cssText =
-      'position:absolute; bottom:-2px; left:-2px; width:24px; height:24px; border-radius:9999px; ' +
-      'background:var(--accent); color:#fff; font-size:11px; display:flex; align-items:center; ' +
-      'justify-content:center; border:2px solid var(--bg-surface); pointer-events:none;';
-    profileTopAvatar.appendChild(badge);
-
-    const menu = document.createElement('div');
-    menu.id = 'avatarActionMenu';
-    menu.className = 'hidden surface-card rounded-xl p-1.5 shadow-xl space-y-1';
-    menu.style.cssText = 'position:absolute; top:78px; right:0; z-index:50; min-width:150px;';
-    menu.innerHTML = `
-      <button type="button" onclick="triggerAvatarFilePicker()" class="w-full text-right px-3 py-2 rounded-lg text-xs font-semibold hover:opacity-80 cursor-pointer elevated-box">
-        تغيير الصورة
-      </button>
-      <button type="button" onclick="resetCustomAvatar()" class="w-full text-right px-3 py-2 rounded-lg text-xs font-semibold text-rose-500 hover:bg-rose-500/10 cursor-pointer">
-        حذف الصورة
-      </button>
-    `;
-    profileTopAvatar.appendChild(menu);
-
-    profileTopAvatar.addEventListener('click', (e) => {
-      if (e.target.closest('#avatarActionMenu')) return;
-      menu.classList.toggle('hidden');
-    });
-
-    document.addEventListener('click', (e) => {
-      if (!profileTopAvatar.contains(e.target)) {
-        menu.classList.add('hidden');
-      }
-    });
-  }
-
-  const profileView = document.getElementById('view-profile');
-  if (!profileView) return;
-
-  let fileInput = document.getElementById('profileAvatarUpload');
-  if (!fileInput) {
-    fileInput = document.createElement('input');
-    fileInput.id = 'profileAvatarUpload';
-    fileInput.type = 'file';
-    fileInput.accept = 'image/*';
-    fileInput.className = 'hidden';
-    fileInput.addEventListener('change', handleAvatarFileUpload);
-    profileView.appendChild(fileInput);
-  }
-
-  const labels = Array.from(profileView.querySelectorAll('label, div, p, span'));
-  const targetLabel = labels.find(el => el.children.length === 0 && el.textContent.trim() === 'تغيير الصورة الشخصية');
-  if (targetLabel && !document.getElementById('injectedAvatarControls')) {
-    const controls = document.createElement('div');
-    controls.id = 'injectedAvatarControls';
-    controls.className = 'flex flex-wrap items-center gap-4 pt-2';
-    controls.innerHTML = `
-      <div onclick="triggerAvatarFilePicker()" title="اضغط لاختيار صورة" class="w-16 h-16 rounded-full subtle-box flex items-center justify-center overflow-hidden shrink-0 border cursor-pointer" style="border-color: var(--accent-border);">
-        <img data-user-avatar-img class="w-full h-full object-cover hidden" alt="الصورة الشخصية" />
-        <span data-user-avatar-fallback class="text-xl font-bold" style="color: var(--accent-text);">م</span>
-      </div>
-      <div class="flex flex-wrap items-center gap-2.5">
-        <button type="button" onclick="triggerAvatarFilePicker()" class="accent-btn px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold cursor-pointer">
-          تغيير الصورة
-        </button>
-        <button type="button" onclick="resetCustomAvatar()" class="elevated-box px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold text-rose-500 cursor-pointer">
-          حذف الصورة
-        </button>
-      </div>
-    `;
-    targetLabel.insertAdjacentElement('afterend', controls);
-  }
 }
 
 window.renderUserAvatars = renderUserAvatars;
@@ -1102,7 +1049,6 @@ function syncScreens() {
   const onboarding = document.getElementById('onboardingScreen');
   const mainApp = document.getElementById('mainApp');
   bindLogoutButtonEverywhere();
-  setupInteractiveAvatarUI();
   renderUserAvatars();
 
   if (forceAuthGateScreen) {
@@ -1143,8 +1089,8 @@ function selectOnboardingPlan(plan) {
   document.querySelectorAll('.ob-plan-btn').forEach(btn => {
     const isSelected = btn.getAttribute('data-plan') === validPlan;
     btn.className = isSelected
-      ? 'ob-plan-btn accent-btn rounded-xl py-2.5 px-2 text-xs sm:text-sm font-semibold cursor-pointer transition text-center'
-      : 'ob-plan-btn subtle-box rounded-xl py-2.5 px-2 text-xs sm:text-sm font-semibold cursor-pointer transition text-center';
+      ? 'ob-plan-btn accent-btn rounded-xl py-2.5 px-2 text-xs font-semibold cursor-pointer transition text-center'
+      : 'ob-plan-btn subtle-box rounded-xl py-2.5 px-2 text-xs font-semibold cursor-pointer transition text-center';
   });
 }
 
@@ -1254,7 +1200,6 @@ function getTodayTasksByPlan() {
 }
 
 function renderAllViews() {
-  setupInteractiveAvatarUI();
   renderUserAvatars();
   renderSidebarMeta();
   renderDashboard();
@@ -1285,8 +1230,8 @@ function renderDashboard() {
   document.querySelectorAll('.dash-plan-btn').forEach(btn => {
     const isCurrent = btn.getAttribute('data-dash-plan') === activePlan;
     btn.className = isCurrent
-      ? 'dash-plan-btn px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-semibold accent-btn cursor-pointer transition'
-      : 'dash-plan-btn px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-medium elevated-box cursor-pointer transition';
+      ? 'dash-plan-btn px-3 py-1.5 rounded-lg text-xs font-semibold accent-btn cursor-pointer transition'
+      : 'dash-plan-btn px-3 py-1.5 rounded-lg text-xs font-medium elevated-box cursor-pointer transition';
   });
 
   const days = getDaysRemaining(state.profile.examDate);
@@ -2111,7 +2056,6 @@ function renderProfileView() {
     planSelect.value = state.profile.plan || 'month';
   }
 
-  setupInteractiveAvatarUI();
   renderUserAvatars();
 }
 
@@ -2317,10 +2261,106 @@ document.addEventListener('DOMContentLoaded', async () => {
   document.getElementById('sidebarBackdrop').addEventListener('click', closeSidebar);
 
   applyAppearance();
-  setupInteractiveAvatarUI();
   renderUserAvatars();
   syncScreens();
   await initAuthAndCloudSync();
-  setupInteractiveAvatarUI();
   renderUserAvatars();
+});
+// ================= إظهار وتفعيل دائرة الصورة الشخصية في كل مكان =================
+function setupInteractiveAvatarUI() {
+  // 1) تحويل مربع الحرف H العلوي إلى دائرة قابلة للضغط تفتح قائمة تغيير/حذف الصورة
+  const profileTopAvatar = document.querySelector('#view-profile [data-user-avatar-fallback]')?.parentElement;
+  if (profileTopAvatar && !profileTopAvatar.dataset.avatarInteractive) {
+    profileTopAvatar.dataset.avatarInteractive = '1';
+    profileTopAvatar.classList.remove('rounded-2xl');
+    profileTopAvatar.classList.add('rounded-full', 'relative', 'cursor-pointer', 'group');
+    profileTopAvatar.style.width = '72px';
+    profileTopAvatar.style.height = '72px';
+    profileTopAvatar.title = 'اضغط لتغيير أو حذف الصورة';
+
+    // أيقونة كاميرا صغيرة على طرف الدائرة
+    const badge = document.createElement('span');
+    badge.innerHTML = '📷';
+    badge.style.cssText =
+      'position:absolute; bottom:-2px; left:-2px; width:24px; height:24px; border-radius:9999px; ' +
+      'background:var(--accent); color:#fff; font-size:11px; display:flex; align-items:center; ' +
+      'justify-content:center; border:2px solid var(--bg-surface); pointer-events:none;';
+    profileTopAvatar.appendChild(badge);
+
+    // قائمة منبثقة صغيرة (تغيير / حذف)
+    const menu = document.createElement('div');
+    menu.id = 'avatarActionMenu';
+    menu.className = 'hidden surface-card rounded-xl p-1.5 shadow-xl space-y-1';
+    menu.style.cssText = 'position:absolute; top:78px; right:0; z-index:50; min-width:150px;';
+    menu.innerHTML = `
+      <button type="button" onclick="triggerAvatarFilePicker()" class="w-full text-right px-3 py-2 rounded-lg text-xs font-semibold hover:opacity-80 cursor-pointer elevated-box">
+        تغيير الصورة
+      </button>
+      <button type="button" onclick="resetCustomAvatar()" class="w-full text-right px-3 py-2 rounded-lg text-xs font-semibold text-rose-500 hover:bg-rose-500/10 cursor-pointer">
+        حذف الصورة
+      </button>
+    `;
+    profileTopAvatar.style.overflow = 'visible';
+    const imgEl = profileTopAvatar.querySelector('[data-user-avatar-img]');
+    if (imgEl) imgEl.classList.add('rounded-full');
+    profileTopAvatar.appendChild(menu);
+
+    profileTopAvatar.addEventListener('click', (e) => {
+      if (e.target.closest('#avatarActionMenu')) return;
+      menu.classList.toggle('hidden');
+    });
+
+    document.addEventListener('click', (e) => {
+      if (!profileTopAvatar.contains(e.target)) {
+        menu.classList.add('hidden');
+      }
+    });
+  }
+
+  // 2) التأكد من وجود دائرة المعاينة وأزرار الرفع تحت "تغيير الصورة الشخصية"
+  const profileView = document.getElementById('view-profile');
+  if (!profileView) return;
+
+  let fileInput = document.getElementById('profileAvatarUpload');
+  if (!fileInput) {
+    fileInput = document.createElement('input');
+    fileInput.id = 'profileAvatarUpload';
+    fileInput.type = 'file';
+    fileInput.accept = 'image/*';
+    fileInput.className = 'hidden';
+    fileInput.addEventListener('change', handleAvatarFileUpload);
+    profileView.appendChild(fileInput);
+  }
+
+  // البحث عن سطر "تغيير الصورة الشخصية" وإضافة الدائرة والأزرار تحته مباشرة إذا كانت مختفية
+  const labels = Array.from(profileView.querySelectorAll('label, div, p, span'));
+  const targetLabel = labels.find(el => el.children.length === 0 && el.textContent.trim() === 'تغيير الصورة الشخصية');
+  if (targetLabel && !document.getElementById('injectedAvatarControls')) {
+    const controls = document.createElement('div');
+    controls.id = 'injectedAvatarControls';
+    controls.className = 'flex flex-wrap items-center gap-4 pt-2';
+    controls.innerHTML = `
+      <div onclick="triggerAvatarFilePicker()" title="اضغط لاختيار صورة" class="w-16 h-16 rounded-full subtle-box flex items-center justify-center overflow-hidden shrink-0 border cursor-pointer" style="border-color: var(--accent-border);">
+        <img data-user-avatar-img class="w-full h-full object-cover hidden" alt="الصورة الشخصية" />
+        <span data-user-avatar-fallback class="text-xl font-bold" style="color: var(--accent-text);">H</span>
+      </div>
+      <div class="flex flex-wrap items-center gap-2.5">
+        <button type="button" onclick="triggerAvatarFilePicker()" class="accent-btn px-4 py-2 rounded-xl text-xs font-semibold cursor-pointer">
+          تغيير الصورة
+        </button>
+        <button type="button" onclick="resetCustomAvatar()" class="elevated-box px-4 py-2 rounded-xl text-xs font-semibold text-rose-500 cursor-pointer">
+          حذف الصورة
+        </button>
+      </div>
+    `;
+    targetLabel.insertAdjacentElement('afterend', controls);
+  }
+}
+
+// تشغيل الإعداد عند تحميل الصفحة وبعد كل تحديث للشاشات
+document.addEventListener('DOMContentLoaded', () => {
+  setTimeout(() => {
+    setupInteractiveAvatarUI();
+    if (typeof renderUserAvatars === 'function') renderUserAvatars();
+  }, 50);
 });
