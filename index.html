@@ -27,44 +27,80 @@
         <span id="auth-status" class="text-xs font-semibold px-3 py-1 rounded-full elevated-box">وضع الزائر (محلي)</span>
       </div>
 
-      <!-- الخطوة 1: تظهر أولاً قبل إدخال البيانات -->
-      <div id="authGateStep" class="space-y-5">
-        <div>
-          <h1 class="text-2xl sm:text-3xl font-bold">تسجيل الدخول إلى منصة ستيب</h1>
-          <p class="text-sm leading-relaxed mt-1.5" style="color: var(--text-secondary);">
-            سجّل دخولك بحساب Google لحفظ تقدمك ودروسك وأخطائك في السحابة والوصول إليها من أي جهاز، أو تابع كزائر على هذا المتصفح.
-          </p>
-        </div>
+<div id="authGateStep" class="space-y-4">
+  <div class="space-y-1 text-center">
+    <h2 class="text-xl font-bold">تسجيل الدخول أو إنشاء حساب</h2>
+    <p class="text-xs sm:text-sm" style="color: var(--text-muted);">
+      احفظ تقدمك وبياناتك أو تابع كزائر بدون حساب.
+    </p>
+  </div>
 
-        <div class="subtle-box rounded-xl p-4 space-y-3">
-          <button
-            type="button"
-            id="google-login-btn"
-            class="w-full accent-btn rounded-xl py-3 px-4 text-sm font-semibold cursor-pointer"
-          >
-            دخول عبر Google
-          </button>
+  <div class="flex gap-2">
+    <button
+      type="button"
+      id="emailTabLogin"
+      onclick="setEmailAuthMode('login')"
+      class="flex-1 py-2 px-3 rounded-lg text-xs font-bold cursor-pointer"
+    >
+      تسجيل دخول
+    </button>
+    <button
+      type="button"
+      id="emailTabSignup"
+      onclick="setEmailAuthMode('signup')"
+      class="flex-1 py-2 px-3 rounded-lg text-xs font-bold cursor-pointer"
+    >
+      إنشاء حساب
+    </button>
+  </div>
 
-          <button
-            type="button"
-            id="continueAsGuestBtn"
-            onclick="proceedToProfileSetup()"
-            class="w-full elevated-box rounded-xl py-2.5 px-4 text-xs sm:text-sm font-semibold cursor-pointer"
-          >
-            متابعة كزائر بدون حساب
-          </button>
+  <form id="emailAuthForm" class="space-y-3">
+    <input
+      type="email"
+      id="authEmailInput"
+      required
+      autocomplete="email"
+      placeholder="البريد الإلكتروني"
+      class="w-full rounded-xl px-4 py-2.5 text-sm subtle-box"
+    />
+    <input
+      type="password"
+      id="authPasswordInput"
+      required
+      minlength="6"
+      autocomplete="current-password"
+      placeholder="كلمة المرور (6 أحرف على الأقل)"
+      class="w-full rounded-xl px-4 py-2.5 text-sm subtle-box"
+    />
+    <button
+      type="submit"
+      id="emailAuthSubmitBtn"
+      class="w-full accent-btn py-2.5 px-4 rounded-xl text-sm font-bold cursor-pointer"
+    >
+      تسجيل الدخول
+    </button>
+  </form>
 
-          <button
-            type="button"
-            id="logout-btn"
-            style="display: none;"
-            class="w-full elevated-box rounded-xl py-2 px-4 text-xs sm:text-sm font-semibold cursor-pointer"
-          >
-            تسجيل خروج من Google
-          </button>
-        </div>
-      </div>
+  <div class="relative py-1 text-center">
+    <span class="text-xs" style="color: var(--text-muted);">أو</span>
+  </div>
 
+  <button
+    type="button"
+    id="google-login-btn"
+    class="w-full subtle-box py-2.5 px-4 rounded-xl text-sm font-bold cursor-pointer"
+  >
+    دخول عبر Google
+  </button>
+
+  <button
+    type="button"
+    onclick="proceedToProfileSetup()"
+    class="w-full subtle-box py-2.5 px-4 rounded-xl text-xs font-semibold cursor-pointer"
+  >
+    متابعة كزائر بدون حساب
+  </button>
+</div>
       <!-- الخطوة 2: تظهر بعدها لإدخال الاسم وموعد الاختبار والخطة -->
       <div id="profileSetupStep" class="hidden space-y-6">
         <div class="flex items-start justify-between gap-3">
