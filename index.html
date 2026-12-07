@@ -9,6 +9,30 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="css/style.css" />
+  <style>
+    /* تثبيت القائمة الجانبية على اليمين وعدم شمولها في السكرول */
+    #mainApp {
+      overflow-x: visible !important;
+    }
+
+    @media (min-width: 1024px) {
+      #sidebar {
+        position: fixed !important;
+        top: 0 !important;
+        right: 0 !important;
+        bottom: 0 !important;
+        height: 100vh !important;
+        width: 16rem !important;
+        overflow-y: auto !important;
+        overscroll-behavior: contain;
+        transform: translateX(0) !important;
+      }
+
+      #mainApp > main {
+        padding-right: 16rem !important;
+      }
+    }
+  </style>
 </head>
 <body class="min-h-screen overflow-x-hidden selection:bg-teal-500/20">
 
@@ -204,7 +228,7 @@
   </div>
 
   <!-- =========================================================
-2. الهيكل الرئيسي للمنصة (شريط جانبي + صفحات)
+2. الهيكل الرئيسي للمنصة (شريط جانبي مثبت على اليمين + صفحات)
   ========================================================== -->
   <div id="mainApp" class="hidden min-h-screen flex flex-col lg:flex-row">
 
@@ -237,10 +261,10 @@
     <!-- طبقة خلفية للجوال -->
     <div id="sidebarBackdrop" class="fixed inset-0 z-30 bg-black/50 hidden lg:hidden"></div>
 
-    <!-- الشريط الجانبي الثابت -->
+    <!-- الشريط الجانبي الثابت على اليمين -->
     <aside
       id="sidebar"
-      class="fixed lg:sticky top-0 right-0 z-40 h-screen w-64 shrink-0 surface-card flex flex-col justify-between translate-x-full lg:translate-x-0 transition-transform duration-300"
+      class="fixed top-0 right-0 z-40 h-screen w-64 shrink-0 surface-card flex flex-col justify-between translate-x-full lg:translate-x-0 transition-transform duration-300"
       style="transition-timing-function: var(--ease-calm);"
     >
       <div class="p-4">
@@ -307,7 +331,7 @@
     </aside>
 
     <!-- منطقة المحتوى الرئيسية -->
-    <main class="flex-1 min-w-0 p-4 sm:p-6 lg:p-8 max-w-6xl mx-auto w-full">
+    <main class="flex-1 min-w-0 lg:pr-64 p-4 sm:p-6 lg:p-8 max-w-6xl mx-auto w-full">
 
       <!-- شريط أعلى يسار في الشاشات الكبيرة لفتح الصفحة الشخصية -->
       <div class="hidden lg:flex items-center justify-between mb-6">
@@ -445,7 +469,7 @@
         <div id="mistakeSectionItems" class="space-y-4"></div>
       </section>
 
-<!-- القسم 4: الصفحة الشخصية (بدون حقل الهدف + زر تسجيل خروج أحمر) -->
+      <!-- القسم 4: الصفحة الشخصية (بدون حقل الهدف + زر تسجيل خروج أحمر) -->
       <section id="view-profile" class="hidden space-y-6 view-enter">
         <div class="surface-card rounded-2xl p-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
           <div class="flex items-center gap-4 min-w-0">
@@ -498,8 +522,23 @@
           <h2 class="text-base font-bold">تخصيص الصورة والبيانات</h2>
 
           <div class="space-y-3">
-            <span class="block text-xs font-semibold" style="color: var(--text-secondary);">اضغط على الصورة لتغييرها أو حذفها</span>
-            <div id="profileAvatarInteractiveSlot" class="relative inline-flex items-center gap-3"></div>
+            <label class="block text-xs font-semibold" style="color: var(--text-secondary);">تغيير الصورة الشخصية</label>
+            <div class="flex flex-wrap items-center gap-3">
+              <label class="elevated-box px-4 py-2 rounded-xl text-xs font-semibold cursor-pointer hover:opacity-90">
+                <span>رفع صورة من الجهاز</span>
+                <input id="profileAvatarUpload" type="file" accept="image/*" class="hidden" onchange="handleAvatarFileUpload(event)" />
+              </label>
+              <button type="button" onclick="resetCustomAvatar()" class="subtle-box px-3.5 py-2 rounded-xl text-xs font-medium cursor-pointer">
+                إزالة الصورة
+              </button>
+            </div>
+
+            <div class="flex flex-wrap gap-2 pt-1">
+              <button type="button" onclick="pickPresetAvatar('🚀')" class="elevated-box px-3 py-1.5 rounded-xl text-xs cursor-pointer">🚀 صاروخ</button>
+              <button type="button" onclick="pickPresetAvatar('🎯')" class="elevated-box px-3 py-1.5 rounded-xl text-xs cursor-pointer">🎯 هدف</button>
+              <button type="button" onclick="pickPresetAvatar('📚')" class="elevated-box px-3 py-1.5 rounded-xl text-xs cursor-pointer">📚 مذاكرة</button>
+              <button type="button" onclick="pickPresetAvatar('⚡')" class="elevated-box px-3 py-1.5 rounded-xl text-xs cursor-pointer">⚡ تركيز</button>
+            </div>
           </div>
 
           <form id="profilePageForm" class="pt-4 border-t grid grid-cols-1 sm:grid-cols-2 gap-4" style="border-color: var(--border-color);">
