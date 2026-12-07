@@ -4213,3 +4213,224 @@ document.addEventListener('DOMContentLoaded', () => {
     bindProfileAvatarMenu();
   }
 })();
+/* =====================================================================
+   تثبيت ترتيب القائمة الجانبية في جميع الصفحات
+===================================================================== */
+(function () {
+  function lockSidebarOrder() {
+    const sampleBtn = document.querySelector('.nav-btn');
+    const nav = sampleBtn ? sampleBtn.parentElement : null;
+    if (!nav) return;
+
+    const desiredOrder = [
+      'dashboard',
+      'plan',
+      'hassani',
+      'mistakes',
+      'profile',
+      'settings'
+    ];
+
+    const buttonsByKey = new Map();
+    nav.querySelectorAll('.nav-btn').forEach(btn => {
+      const key = btn.dataset.nav;
+      if (key) buttonsByKey.set(key, btn);
+    });
+
+    desiredOrder.forEach(key => {
+      const btn = buttonsByKey.get(key);
+      if (btn && btn.parentElement === nav) {
+        nav.appendChild(btn);
+      }
+    });
+
+    // إبقاء أي أزرار إضافية غير مذكورة في نهاية القائمة بدون تبديل
+    buttonsByKey.forEach((btn, key) => {
+      if (!desiredOrder.includes(key) && btn.parentElement === nav) {
+        nav.appendChild(btn);
+      }
+    });
+  }
+
+  document.addEventListener('DOMContentLoaded', lockSidebarOrder);
+  if (document.readyState === 'interactive' || document.readyState === 'complete') {
+    lockSidebarOrder();
+  }
+  setInterval(lockSidebarOrder, 400);
+})();
+/* =====================================================================
+   زر مباشر تحت صورة الملف الشخصي لتغيير الصورة أو حذفها
+===================================================================== */
+(function () {
+  const AVATAR_STORE_KEY = 'step_user_avatar_direct_v1';
+
+  function readAvatar() {
+    if (typeof state !== 'undefined' && state && state.profile && typeof state.profile.avatar === 'string' && state.profile.avatar) {
+      return state.profile.avatar;
+    }
+    try {
+      return localStorage.getItem(AVATAR_STORE_KEY) || '';
+    } catch {
+      return '';
+    }
+  }
+
+  function writeAvatar(dataUrl) {
+    if (typeof state !== 'undefined') {
+      state.profile = state.profile || {};
+      state.profile.avatar = dataUrl || '';
+    }
+    try {
+      if (dataUrl) {
+        localStorage.setItem(AVATAR_STORE_KEY, dataUrl);
+      } else {
+        localStorage.removeItem(AVATAR_STORE_KEY);
+      }
+    } catch {}
+    if (typeof saveState === 'function') {
+      saveState();
+    }
+  }
+
+  function applyAvatarEverywhere(dataUrl) {
+    const initial = (
+      (typeof state !== 'undefined' && state && state.profile && state.profile.name) ||
+      document.getElementById('profileDisplayName')?.textContent ||
+      'م'
+    ).trim().charAt(0).toUpperCase() || 'م';
+
+    document.querySelectorAll('[data-user-avatar-img]').forEach(img => {
+      if (dataUrl) {
+        img.src = dataUrl;
+        img.classList.remove('hidden');
+        img.style.display = 'block';
+      } else {
+        img.removeAttribute('src');
+        img.classList.add('hidden');
+        img.style.display = 'none';
+      }
+    });
+
+    document.querySelectorAll('[data-user-avatar-fallback]').forEach(el => {
+      el.textContent = initial;
+      el.classList.toggle('hidden', Boolean(dataUrl));
+      el.style.display = dataUrl ? 'none' : 'flex';
+    });
+
+    const delBtn = document.getElementById('directDeleteAvatarBtn');
+    if (delBtn) {
+      delBtn.classList.toggle('hidden', !dataUrl);
+      delBtn.style.display = dataUrl ? 'inline-flex' : 'none';
+    }
+  }
+
+  function ensureDirectAvatarInput() {
+    let input = document.getElementById('directAvatarFileInput');
+    if (!input) {
+      input = document.createElement('input');
+      input.type = 'file';
+      input.id = 'directAvatarFileInput';
+      input.accept = 'image/*';
+      input.style.display = 'none';
+
+      input.addEventListener('change', (e) => {
+        const file = e.target.files && e.target.files[0];
+        if (!file) return;
+
+        if (!file.type || !file.type.startsWith('image/')) {
+          if (typeof showToast === 'function') showToast('اختر ملف صورة صالح.');
+          e.target.value = '';
+          return;
+        }
+
+        const reader = new FileReader();
+        reader.onload = () => {
+          const result = typeof reader.result === 'string' ? reader.result : '';
+          if (!result) return;
+          writeAvatar(result);
+          applyAvatarEverywhere(result);
+          if (typeof showToast === 'function') showToast('تم تحديث صورة الحساب.');
+        };
+        reader.readAsDataURL(file);
+        e.target.value = '';
+      });
+
+      document.body.appendChild(input);
+    }
+    return input;
+  }
+
+  function mountButtonsUnderAvatar() {
+    const profileView = document.getElementById('view-profile');
+    if (!profileView) return;
+
+    const fileInput = ensureDirectAvatarInput();
+    const avatarImg = profileView.querySelector('[data-user-avatar-img]');
+    const avatarAnchor =
+      (avatarImg && avatarImg.closest('button, div')) ||
+      profileView.querySelector('.flex.items-center.gap-4 > div:first-child') ||
+      profileView.querySelector('.surface-card');
+
+    if (!avatarAnchor) return;
+
+    let bar = document.getElementById('directAvatarButtonsBar');
+    if (!bar) {
+      bar = document.createElement('div');
+      bar.id = 'directAvatarButtonsBar';
+      bar.className = 'flex flex-wrap items-center gap-2 mt-2';
+
+      const changeBtn = document.createElement('button');
+      changeBtn.type = 'button';
+      changeBtn.id = 'directChangeAvatarBtn';
+      changeBtn.textContent = 'تغيير الصورة';
+      changeBtn.className = 'elevated-box px-3 py-1.5 rounded-xl text-xs font-semibold cursor-pointer hover:opacity-90 transition';
+      changeBtn.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        fileInput.click();
+      });
+
+      const deleteBtn = document.createElement('button');
+      deleteBtn.type = 'button';
+      deleteBtn.id = 'directDeleteAvatarBtn';
+      deleteBtn.textContent = 'حذف الصورة';
+      deleteBtn.className = 'px-3 py-1.5 rounded-xl text-xs font-semibold cursor-pointer border border-rose-500/40 text-rose-400 hover:bg-rose-500/10 transition hidden';
+      deleteBtn.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        writeAvatar('');
+        applyAvatarEverywhere('');
+        if (typeof showToast === 'function') showToast('تم حذف الصورة.');
+      });
+
+      bar.appendChild(changeBtn);
+      bar.appendChild(deleteBtn);
+
+      // وضع الأزرار تحت عنصر الصورة مباشرة
+      if (avatarAnchor.parentElement && avatarAnchor.parentElement.classList.contains('flex-col')) {
+        avatarAnchor.insertAdjacentElement('afterend', bar);
+      } else {
+        const stackWrapper = document.createElement('div');
+        stackWrapper.className = 'flex flex-col items-center shrink-0';
+        avatarAnchor.parentNode.insertBefore(stackWrapper, avatarAnchor);
+        stackWrapper.appendChild(avatarAnchor);
+        stackWrapper.appendChild(bar);
+      }
+    }
+
+    const current = readAvatar();
+    if (current && typeof state !== 'undefined' && state && state.profile && !state.profile.avatar) {
+      state.profile.avatar = current;
+    }
+    applyAvatarEverywhere(current);
+  }
+
+  document.addEventListener('DOMContentLoaded', () => {
+    mountButtonsUnderAvatar();
+    setTimeout(mountButtonsUnderAvatar, 300);
+  });
+
+  if (document.readyState === 'interactive' || document.readyState === 'complete') {
+    mountButtonsUnderAvatar();
+  }
+})();
