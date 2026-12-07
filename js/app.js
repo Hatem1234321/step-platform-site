@@ -4,6 +4,7 @@ const SUPABASE_ANON_KEY = 'sb_publishable_5JWAuDLjBkpvsefbZxeR7A_8UqpsYeV';
 
 const LOCAL_PROGRESS_KEY = 'step_platform_local_progress';
 const STORAGE_KEY = 'step_study_platform_v2';
+const USER_STORAGE_PREFIX = 'step_study_platform_user_';
 const DEFAULT_ACCENT_COLOR = '#375b9a';
 
 let sbClient = null;
@@ -13,6 +14,7 @@ let cloudSyncTimer = null;
 let guestEnteredSetup = false;
 let forceAuthGateScreen = false;
 let authMode = 'login'; // 'login' | 'signup'
+let avatarMenuOpen = false;
 
 if (window.supabase && typeof window.supabase.createClient === 'function') {
   sbClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
@@ -26,7 +28,13 @@ if (window.supabase && typeof window.supabase.createClient === 'function') {
   window.sbClient = sbClient;
 }
 
-// دالة مساعدة لأي طلب fetch يدوي إلى Supabase لضمان وجود apikey دائماً
+function getStorageKeyForUser(user) {
+  if (user && user.id) {
+    return `${USER_STORAGE_PREFIX}${user.id}`;
+  }
+  return STORAGE_KEY;
+}
+
 async function supabaseRestFetch(path, options = {}) {
   const sessionResp = sbClient ? await sbClient.auth.getSession() : { data: { session: null } };
   const token = sessionResp?.data?.session?.access_token || SUPABASE_ANON_KEY;
@@ -87,13 +95,25 @@ function getLocalProgress() {
 function setLocalProgress(progressData) {
   try {
     localStorage.setItem(LOCAL_PROGRESS_KEY, JSON.stringify(progressData || {}));
-  } catch {
-    // تجاهل خطأ التخزين في التصفح الخاص
-  }
+  } catch {}
+}
+
+function persistStateLocally(progressData) {
+  const clean = sanitizeStateObject(progressData);
+  memoryFallbackState = JSON.parse(JSON.stringify(clean));
+  setLocalProgress(clean);
+
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(clean));
+    if (currentUser && currentUser.id) {
+      localStorage.setItem(getStorageKeyForUser(currentUser), JSON.stringify(clean));
+    }
+  } catch {}
 }
 
 async function saveProgressToCloud(progressData) {
-  setLocalProgress(progressData);
+  const clean = sanitizeStateObject(progressData);
+  persistStateLocally(clean);
 
   if (!sbClient || !currentUser || isSyncingFromCloud) return;
 
@@ -102,7 +122,7 @@ async function saveProgressToCloud(progressData) {
     .upsert(
       {
         user_id: currentUser.id,
-        data: progressData,
+        data: clean,
         updated_at: new Date().toISOString()
       },
       { onConflict: 'user_id' }
@@ -114,13 +134,15 @@ async function saveProgressToCloud(progressData) {
 }
 
 function scheduleCloudSave(progressData) {
-  setLocalProgress(progressData);
+  const clean = sanitizeStateObject(progressData);
+  persistStateLocally(clean);
+
   if (!sbClient || !currentUser || isSyncingFromCloud) return;
 
   clearTimeout(cloudSyncTimer);
   cloudSyncTimer = setTimeout(() => {
-    saveProgressToCloud(progressData);
-  }, 250);
+    saveProgressToCloud(clean);
+  }, 200);
 }
 
 async function loadCloudProgress(userId) {
@@ -145,25 +167,68 @@ async function loadCloudProgress(userId) {
 }
 
 async function applyCloudProgressToPlatform(user) {
-  if (!user || !sbClient) return;
+  if (!user) return;
 
   isSyncingFromCloud = true;
   try {
-    const cloudRaw = await loadCloudProgress(user.id);
+    let localUserRaw = null;
+    try {
+      const savedForUser = localStorage.getItem(getStorageKeyForUser(user));
+      if (savedForUser) {
+        localUserRaw = JSON.parse(savedForUser);
+      }
+    } catch {}
 
-    if (cloudRaw) {
-      const normalizedCloud = sanitizeStateObject(cloudRaw);
-      state = normalizedCloud;
-      memoryFallbackState = JSON.parse(JSON.stringify(state));
-      try {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-      } catch {}
-      setLocalProgress(state);
+    const cloudRaw = await loadCloudProgress(user.id);
+    const chosenRaw = cloudRaw || localUserRaw;
+
+    if (chosenRaw) {
+      const normalized = sanitizeStateObject(chosenRaw);
+      if (!normalized.profile.name && user.email) {
+        normalized.profile.name = user.email.split('@')[0];
+      }
+      normalized.onboarded = true;
+      state = normalized;
+      forceAuthGateScreen = false;
+      persistStateLocally(state);
       applyAppearance();
       syncScreens();
-    } else if (state && (state.onboarded || state.completedLessons.length || state.completedQuizzes.length)) {
-      isSyncingFromCloud = false;
-      await saveProgressToCloud(state);
+    } else {
+      const hasCurrentProgress = Boolean(
+        state &&
+        (
+          state.onboarded ||
+          (state.profile && state.profile.name) ||
+          (state.profile && state.profile.avatar) ||
+          state.completedLessons.length ||
+          state.completedQuizzes.length ||
+          (state.mistakes.grammar?.length || 0) ||
+          (state.mistakes.reading?.length || 0) ||
+          (state.mistakes.listening?.length || 0)
+        )
+      );
+
+      if (hasCurrentProgress) {
+        if (!state.profile.name && user.email) {
+          state.profile.name = user.email.split('@')[0];
+        }
+        state.onboarded = true;
+        forceAuthGateScreen = false;
+        isSyncingFromCloud = false;
+        await saveProgressToCloud(state);
+        applyAppearance();
+        syncScreens();
+      } else {
+        state = getDefaultState();
+        if (user.email) {
+          state.profile.name = user.email.split('@')[0];
+        }
+        forceAuthGateScreen = false;
+        guestEnteredSetup = true;
+        persistStateLocally(state);
+        applyAppearance();
+        syncScreens();
+      }
     }
   } finally {
     isSyncingFromCloud = false;
@@ -172,11 +237,12 @@ async function applyCloudProgressToPlatform(user) {
 
 async function syncProgressNow() {
   if (!currentUser) {
-    showToast('سجّل دخولك أولاً للمزامنة السحابية.');
+    saveState();
+    showToast('تم حفظ تقدمك محلياً؛ سجّل دخولك لحفظه على حسابك السحابي.');
     return;
   }
   await saveProgressToCloud(state);
-  showToast('تمت مزامنة تقدمك مع السحابة.');
+  showToast('تم حفظ صورة الحساب وتقدمك على حسابك.');
 }
 
 async function signInWithGoogle() {
@@ -286,7 +352,7 @@ async function handleEmailPasswordSubmit(e) {
         guestEnteredSetup = true;
         updateAuthUI(currentUser);
         await applyCloudProgressToPlatform(currentUser);
-        showToast('تم تسجيل الدخول بنجاح.');
+        showToast('تم تسجيل الدخول واستعادة بيانات حسابك.');
       }
     }
   } finally {
@@ -295,9 +361,20 @@ async function handleEmailPasswordSubmit(e) {
 }
 
 async function signOutUser() {
+  if (currentUser) {
+    persistStateLocally(state);
+    if (sbClient) {
+      try {
+        await saveProgressToCloud(state);
+      } catch {}
+    }
+  }
+
   forceAuthGateScreen = true;
+  avatarMenuOpen = false;
   currentUser = null;
   guestEnteredSetup = false;
+  state = getDefaultState();
   state.onboarded = false;
   state.profile.name = '';
 
@@ -364,6 +441,7 @@ function backToAuthGate() {
 
 function updateAuthUI(user) {
   const statusEl = document.getElementById('auth-status');
+  const topBadgeEl = document.getElementById('topbarAccountBadge');
   const loginBtn = document.getElementById('google-login-btn');
   const logoutBtn = document.getElementById('logout-btn');
 
@@ -371,8 +449,12 @@ function updateAuthUI(user) {
     guestEnteredSetup = true;
   }
 
+  const label = user ? (user.email || 'حساب متصل') : 'وضع الزائر (محلي)';
   if (statusEl) {
-    statusEl.textContent = user ? (user.email || 'حساب متصل') : 'وضع الزائر (محلي)';
+    statusEl.textContent = label;
+  }
+  if (topBadgeEl) {
+    topBadgeEl.textContent = user ? (user.email || 'حساب متصل') : 'وضع الزائر';
   }
   if (loginBtn) {
     loginBtn.style.display = user ? 'none' : 'block';
@@ -489,8 +571,7 @@ function resetScrollToTop() {
 }
 
 function saveState() {
-  memoryFallbackState = JSON.parse(JSON.stringify(state));
-  setLocalProgress(state);
+  persistStateLocally(state);
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
     scheduleCloudSave(state);
@@ -637,7 +718,6 @@ function injectThemeStyles() {
     }
     #mainApp, #onboardingScreen { position: relative; z-index: 1; background: transparent !important; max-width: 100%; overflow-x: hidden; }
 
-    /* إصلاح خروج حقل التاريخ (input[type="date"]) على الجوال */
     input, select, textarea {
       box-sizing: border-box !important;
       max-width: 100% !important;
@@ -914,6 +994,11 @@ document.addEventListener('click', (e) => {
     e.preventDefault();
     navigateTo('dashboard');
   }
+
+  if (avatarMenuOpen && !e.target.closest('#profileAvatarInteractiveSlot')) {
+    avatarMenuOpen = false;
+    renderProfileAvatarMenuOnly();
+  }
 }, true);
 
 function syncScreens() {
@@ -937,6 +1022,7 @@ function syncScreens() {
     mountCleanFooterInsideContentArea();
     renderAll();
   }
+  syncAllUserAvatarsEverywhere();
   updateAuthUI(currentUser);
   resetScrollToTop();
 }
@@ -1098,6 +1184,7 @@ function ensureExtraNavButtonsExist() {
 }
 
 function navigateTo(view) {
+  avatarMenuOpen = false;
   ensureExtraViewsExist();
   ensureExtraNavButtonsExist();
   bindTopTitleToDashboard();
@@ -2011,7 +2098,7 @@ function commitLessonCompleteToggle(lessonId) {
   const idx = state.completedLessons.indexOf(lessonId);
   if (idx === -1) {
     state.completedLessons.push(lessonId);
-    showToast('تم تحديد الدرس كمكتمل.');
+    showToast('تم تحديد الدرس كمكتمل وحفظه على حسابك.');
   } else {
     state.completedLessons.splice(idx, 1);
     showToast('تم إلغاء تحديد الإتمام.');
@@ -2141,7 +2228,7 @@ function renderLinksSection() {
 }
 
 /* =====================================================================
-   تغيير صورة البروفايل (أيقونة قلم عند الهوفر/الضغط + حفظ الصورة)
+   تغيير أو حذف صورة الحساب (قائمة عند الضغط + حفظ على الحساب)
 ===================================================================== */
 function getEditPencilSvg() {
   return `
@@ -2187,7 +2274,7 @@ function injectProfileAvatarStyles() {
       display: flex;
       align-items: center;
       justify-content: center;
-      background: rgba(8, 13, 23, 0.48);
+      background: rgba(8, 13, 23, 0.50);
       color: #ffffff;
       opacity: 0;
       pointer-events: none;
@@ -2234,6 +2321,57 @@ function syncAllUserAvatarsEverywhere() {
     el.textContent = initialChar;
     el.classList.toggle('hidden', Boolean(avatarData));
   });
+
+  document.querySelectorAll('[data-topbar-user-name]').forEach(el => {
+    const cleanName = (state.profile?.name || '').trim();
+    if (cleanName) {
+      el.textContent = cleanName;
+    }
+  });
+}
+
+function toggleAvatarActionMenu(e) {
+  if (e) {
+    e.preventDefault();
+    e.stopPropagation();
+  }
+  avatarMenuOpen = !avatarMenuOpen;
+  renderProfileAvatarMenuOnly();
+}
+
+function triggerChangeAvatarPicker() {
+  avatarMenuOpen = false;
+  renderProfileAvatarMenuOnly();
+  const input = document.getElementById('profileAvatarUpload');
+  if (input) {
+    input.click();
+  }
+}
+
+function deleteProfileAvatar() {
+  avatarMenuOpen = false;
+  state.profile = {
+    ...(state.profile || {}),
+    avatar: ''
+  };
+  saveState();
+  renderProfileSection();
+  showToast('تم حذف صورة الحساب.');
+}
+
+function renderProfileAvatarMenuOnly() {
+  const menu = document.getElementById('profileAvatarActionMenu');
+  if (!menu) return;
+  const dark = isDarkThemeActive();
+  menu.style.backgroundColor = dark ? '#111827' : '#ffffff';
+  menu.style.color = dark ? '#f8fafc' : '#0f172a';
+  menu.style.borderColor = dark ? 'rgba(148, 163, 184, 0.28)' : 'rgba(15, 23, 42, 0.16)';
+  menu.classList.toggle('hidden', !avatarMenuOpen);
+
+  const delBtn = menu.querySelector('[data-delete-avatar-btn]');
+  if (delBtn) {
+    delBtn.classList.toggle('hidden', !Boolean(state.profile?.avatar));
+  }
 }
 
 function handleAvatarFileUpload(event) {
@@ -2265,9 +2403,10 @@ function handleAvatarFileUpload(event) {
       ...(state.profile || {}),
       avatar: dataUrl
     };
+    avatarMenuOpen = false;
     saveState();
     renderProfileSection();
-    showToast('تم تحديث صورة البروفايل بنجاح.');
+    showToast('تم حفظ صورة الحساب.');
   };
   reader.onerror = () => {
     showToast('حدث خطأ أثناء تحميل الصورة.');
@@ -2281,8 +2420,7 @@ function mountInteractiveProfileAvatar() {
   const profileView = document.getElementById('view-profile');
   if (!profileView) return;
 
-  // حذف أي أزرار قديمة لرفع/إزالة الصورة أو اختيار إيموجي إن وُجدت
-  profileView.querySelectorAll('label[for="profileAvatarUpload"], #profileAvatarUpload, button[onclick*="resetCustomAvatar"], button[onclick*="pickPresetAvatar"]').forEach(el => {
+  profileView.querySelectorAll('label[for="profileAvatarUpload"], button[onclick*="resetCustomAvatar"], button[onclick*="pickPresetAvatar"]').forEach(el => {
     const wrapper = el.closest('.flex.flex-wrap') || el;
     wrapper.remove();
   });
@@ -2292,14 +2430,22 @@ function mountInteractiveProfileAvatar() {
 
   let trigger = slot.querySelector('.profile-avatar-trigger');
   if (!trigger) {
-    trigger = document.createElement('label');
+    slot.innerHTML = '';
+
+    trigger = document.createElement('button');
+    trigger.type = 'button';
     trigger.className = 'profile-avatar-trigger';
-    trigger.setAttribute('title', 'تغيير صورة البروفايل');
-    trigger.setAttribute('tabindex', '0');
+    trigger.setAttribute('title', 'خيارات صورة الحساب');
+    trigger.setAttribute('aria-label', 'خيارات صورة الحساب');
+    trigger.addEventListener('click', toggleAvatarActionMenu);
+    trigger.addEventListener('touchstart', () => {
+      trigger.classList.add('is-touched');
+      setTimeout(() => trigger.classList.remove('is-touched'), 900);
+    }, { passive: true });
 
     const img = document.createElement('img');
     img.id = 'profileInteractiveAvatarImg';
-    img.alt = 'صورة البروفايل';
+    img.alt = 'صورة الحساب';
     img.className = 'hidden';
 
     const fallback = document.createElement('span');
@@ -2318,18 +2464,36 @@ function mountInteractiveProfileAvatar() {
     input.className = 'hidden';
     input.addEventListener('change', handleAvatarFileUpload);
 
+    const menu = document.createElement('div');
+    menu.id = 'profileAvatarActionMenu';
+    menu.className = 'hidden absolute top-full mt-2 right-0 z-30 w-44 rounded-xl p-1.5 border shadow-xl space-y-1';
+    menu.innerHTML = `
+      <button
+        type="button"
+        onclick="triggerChangeAvatarPicker()"
+        class="w-full text-right px-3 py-2 rounded-lg text-xs font-semibold cursor-pointer hover:opacity-90 transition flex items-center justify-between"
+      >
+        <span>تغيير الصورة</span>
+        <span>✎</span>
+      </button>
+      <button
+        type="button"
+        data-delete-avatar-btn
+        onclick="deleteProfileAvatar()"
+        class="w-full text-right px-3 py-2 rounded-lg text-xs font-semibold text-rose-400 cursor-pointer hover:bg-rose-500/10 transition flex items-center justify-between"
+      >
+        <span>حذف الصورة</span>
+        <span>✕</span>
+      </button>
+    `;
+
     trigger.appendChild(img);
     trigger.appendChild(fallback);
     trigger.appendChild(overlay);
-    trigger.appendChild(input);
 
-    trigger.addEventListener('touchstart', () => {
-      trigger.classList.add('is-touched');
-      setTimeout(() => trigger.classList.remove('is-touched'), 900);
-    }, { passive: true });
-
-    slot.innerHTML = '';
     slot.appendChild(trigger);
+    slot.appendChild(input);
+    slot.appendChild(menu);
   }
 
   const avatarData = state.profile?.avatar || '';
@@ -2354,42 +2518,10 @@ function mountInteractiveProfileAvatar() {
     }
   }
 
+  renderProfileAvatarMenuOnly();
   syncAllUserAvatarsEverywhere();
 }
 
-/* =====================================================================
-   الصفحة الشخصية
-===================================================================== */
-function renderProfileSection() {
-  mountInteractiveProfileAvatar();
-
-  const nameEl = document.getElementById('profileDisplayName');
-  const accBadgeEl = document.getElementById('profileAccountTypeBadge');
-  const lessonsEl = document.getElementById('profileCompletedLessonsCount');
-  const quizzesEl = document.getElementById('profileCompletedQuizzesCount');
-  const mistakesEl = document.getElementById('profileMistakesCount');
-
-  if (nameEl) nameEl.textContent = (state.profile?.name || '').trim() || 'بطل ستيب';
-  if (accBadgeEl) {
-    accBadgeEl.textContent = currentUser ? (currentUser.email || 'حساب متصل') : 'وضع الزائر';
-  }
-  if (lessonsEl) lessonsEl.textContent = state.completedLessons.length;
-  if (quizzesEl) quizzesEl.textContent = state.completedQuizzes.length;
-  if (mistakesEl) {
-    mistakesEl.textContent =
-      (state.mistakes.grammar?.length || 0) +
-      (state.mistakes.reading?.length || 0) +
-      (state.mistakes.listening?.length || 0);
-  }
-
-  const pName = document.getElementById('profileNameInput');
-  const pDate = document.getElementById('profileExamDateInput');
-  const pPlan = document.getElementById('profilePlanSelect');
-
-  if (pName && document.activeElement !== pName) pName.value = state.profile.name || '';
-  if (pDate && document.activeElement !== pDate) pDate.value = state.profile.examDate || '';
-  if (pPlan && document.activeElement !== pPlan) pPlan.value = state.profile.plan || 'month';
-}
 /* =====================================================================
    الصفحة الشخصية
 ===================================================================== */
@@ -2910,7 +3042,7 @@ function importProgressFromInput(inputId) {
     applyAppearance();
     syncScreens();
     navigateTo('dashboard');
-    showToast('تم استيراد التقدم بنجاح.');
+    showToast('تم استيراد التقدم وحفظه على حسابك.');
   } catch (e) {
     showToast('كود التقدم غير صالح أو تالف.');
   }
@@ -2957,6 +3089,7 @@ function renderAll() {
   renderMocksSection();
   renderLinksSection();
   renderProfileSection();
+  syncAllUserAvatarsEverywhere();
   mountCleanFooterInsideContentArea();
   bindTopTitleToDashboard();
   renderSettingsUI();
@@ -2991,7 +3124,7 @@ function handleOnboardingSubmit(e) {
 }
 
 document.addEventListener('DOMContentLoaded', () => {
-  saveState();
+  persistStateLocally(state);
   ensureUnfinishedQuizModal();
   ensureQuizReportModal();
   ensureExtraNavButtonsExist();
@@ -3023,7 +3156,7 @@ document.addEventListener('DOMContentLoaded', () => {
       applyPlanToUnitsAndSections(plan);
       saveState();
       renderAll();
-      showToast('تم حفظ التعديلات الشخصية.');
+      showToast('تم حفظ التعديلات على حسابك.');
     });
   }
 
@@ -3053,7 +3186,7 @@ document.addEventListener('DOMContentLoaded', () => {
       saveState();
       renderAll();
       resetScrollToTop();
-      showToast('تم حفظ البيانات وتحديث الخطة والوحدات.');
+      showToast('تم حفظ البيانات وتحديث الخطة على حسابك.');
     });
   }
 
