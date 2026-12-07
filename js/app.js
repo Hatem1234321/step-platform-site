@@ -2266,3 +2266,101 @@ document.addEventListener('DOMContentLoaded', async () => {
   await initAuthAndCloudSync();
   renderUserAvatars();
 });
+// ================= إظهار وتفعيل دائرة الصورة الشخصية في كل مكان =================
+function setupInteractiveAvatarUI() {
+  // 1) تحويل مربع الحرف H العلوي إلى دائرة قابلة للضغط تفتح قائمة تغيير/حذف الصورة
+  const profileTopAvatar = document.querySelector('#view-profile [data-user-avatar-fallback]')?.parentElement;
+  if (profileTopAvatar && !profileTopAvatar.dataset.avatarInteractive) {
+    profileTopAvatar.dataset.avatarInteractive = '1';
+    profileTopAvatar.classList.remove('rounded-2xl');
+    profileTopAvatar.classList.add('rounded-full', 'relative', 'cursor-pointer', 'group');
+    profileTopAvatar.style.width = '72px';
+    profileTopAvatar.style.height = '72px';
+    profileTopAvatar.title = 'اضغط لتغيير أو حذف الصورة';
+
+    // أيقونة كاميرا صغيرة على طرف الدائرة
+    const badge = document.createElement('span');
+    badge.innerHTML = '📷';
+    badge.style.cssText =
+      'position:absolute; bottom:-2px; left:-2px; width:24px; height:24px; border-radius:9999px; ' +
+      'background:var(--accent); color:#fff; font-size:11px; display:flex; align-items:center; ' +
+      'justify-content:center; border:2px solid var(--bg-surface); pointer-events:none;';
+    profileTopAvatar.appendChild(badge);
+
+    // قائمة منبثقة صغيرة (تغيير / حذف)
+    const menu = document.createElement('div');
+    menu.id = 'avatarActionMenu';
+    menu.className = 'hidden surface-card rounded-xl p-1.5 shadow-xl space-y-1';
+    menu.style.cssText = 'position:absolute; top:78px; right:0; z-index:50; min-width:150px;';
+    menu.innerHTML = `
+      <button type="button" onclick="triggerAvatarFilePicker()" class="w-full text-right px-3 py-2 rounded-lg text-xs font-semibold hover:opacity-80 cursor-pointer elevated-box">
+        تغيير الصورة
+      </button>
+      <button type="button" onclick="resetCustomAvatar()" class="w-full text-right px-3 py-2 rounded-lg text-xs font-semibold text-rose-500 hover:bg-rose-500/10 cursor-pointer">
+        حذف الصورة
+      </button>
+    `;
+    profileTopAvatar.style.overflow = 'visible';
+    const imgEl = profileTopAvatar.querySelector('[data-user-avatar-img]');
+    if (imgEl) imgEl.classList.add('rounded-full');
+    profileTopAvatar.appendChild(menu);
+
+    profileTopAvatar.addEventListener('click', (e) => {
+      if (e.target.closest('#avatarActionMenu')) return;
+      menu.classList.toggle('hidden');
+    });
+
+    document.addEventListener('click', (e) => {
+      if (!profileTopAvatar.contains(e.target)) {
+        menu.classList.add('hidden');
+      }
+    });
+  }
+
+  // 2) التأكد من وجود دائرة المعاينة وأزرار الرفع تحت "تغيير الصورة الشخصية"
+  const profileView = document.getElementById('view-profile');
+  if (!profileView) return;
+
+  let fileInput = document.getElementById('profileAvatarUpload');
+  if (!fileInput) {
+    fileInput = document.createElement('input');
+    fileInput.id = 'profileAvatarUpload';
+    fileInput.type = 'file';
+    fileInput.accept = 'image/*';
+    fileInput.className = 'hidden';
+    fileInput.addEventListener('change', handleAvatarFileUpload);
+    profileView.appendChild(fileInput);
+  }
+
+  // البحث عن سطر "تغيير الصورة الشخصية" وإضافة الدائرة والأزرار تحته مباشرة إذا كانت مختفية
+  const labels = Array.from(profileView.querySelectorAll('label, div, p, span'));
+  const targetLabel = labels.find(el => el.children.length === 0 && el.textContent.trim() === 'تغيير الصورة الشخصية');
+  if (targetLabel && !document.getElementById('injectedAvatarControls')) {
+    const controls = document.createElement('div');
+    controls.id = 'injectedAvatarControls';
+    controls.className = 'flex flex-wrap items-center gap-4 pt-2';
+    controls.innerHTML = `
+      <div onclick="triggerAvatarFilePicker()" title="اضغط لاختيار صورة" class="w-16 h-16 rounded-full subtle-box flex items-center justify-center overflow-hidden shrink-0 border cursor-pointer" style="border-color: var(--accent-border);">
+        <img data-user-avatar-img class="w-full h-full object-cover hidden" alt="الصورة الشخصية" />
+        <span data-user-avatar-fallback class="text-xl font-bold" style="color: var(--accent-text);">H</span>
+      </div>
+      <div class="flex flex-wrap items-center gap-2.5">
+        <button type="button" onclick="triggerAvatarFilePicker()" class="accent-btn px-4 py-2 rounded-xl text-xs font-semibold cursor-pointer">
+          تغيير الصورة
+        </button>
+        <button type="button" onclick="resetCustomAvatar()" class="elevated-box px-4 py-2 rounded-xl text-xs font-semibold text-rose-500 cursor-pointer">
+          حذف الصورة
+        </button>
+      </div>
+    `;
+    targetLabel.insertAdjacentElement('afterend', controls);
+  }
+}
+
+// تشغيل الإعداد عند تحميل الصفحة وبعد كل تحديث للشاشات
+document.addEventListener('DOMContentLoaded', () => {
+  setTimeout(() => {
+    setupInteractiveAvatarUI();
+    if (typeof renderUserAvatars === 'function') renderUserAvatars();
+  }, 50);
+});
