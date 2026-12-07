@@ -17,8 +17,8 @@
     <span id="toastMessage"></span>
   </div>
 
- <!-- =========================================================
-1. شاشة التسجيل الأولي (تسجيل الدخول أولاً ثم إدخال البيانات)
+  <!-- =========================================================
+  1. شاشة التسجيل الأولي (تسجيل الدخول أولاً ثم إدخال البيانات)
   ========================================================== -->
   <div id="onboardingScreen" class="min-h-screen flex items-center justify-center p-4 sm:p-6">
     <div class="w-full max-w-xl surface-card rounded-2xl p-6 sm:p-8 shadow-sm view-enter space-y-6">
@@ -27,89 +27,90 @@
         <span id="auth-status" class="text-xs font-semibold px-3 py-1 rounded-full elevated-box">وضع الزائر (محلي)</span>
       </div>
 
-<div id="authGateStep" class="space-y-4">
-  <div class="space-y-1 text-center">
-    <h2 class="text-xl font-bold">تسجيل الدخول أو إنشاء حساب</h2>
-    <p class="text-xs sm:text-sm" style="color: var(--text-muted);">
-      احفظ تقدمك وبياناتك أو تابع كزائر بدون حساب.
-    </p>
-  </div>
+      <div id="authGateStep" class="space-y-4">
+        <div class="space-y-1 text-center">
+          <h2 class="text-xl font-bold">تسجيل الدخول أو إنشاء حساب</h2>
+          <p class="text-xs sm:text-sm" style="color: var(--text-muted);">
+            احفظ تقدمك وبياناتك أو تابع كزائر بدون حساب.
+          </p>
+        </div>
 
-  <div class="flex gap-2">
-    <button
-      type="button"
-      id="emailTabLogin"
-      onclick="setEmailAuthMode('login')"
-      class="flex-1 py-2 px-3 rounded-lg text-xs font-bold cursor-pointer"
-    >
-      تسجيل دخول
-    </button>
-    <button
-      type="button"
-      id="emailTabSignup"
-      onclick="setEmailAuthMode('signup')"
-      class="flex-1 py-2 px-3 rounded-lg text-xs font-bold cursor-pointer"
-    >
-      إنشاء حساب
-    </button>
-  </div>
+        <div class="flex gap-2">
+          <button
+            type="button"
+            id="emailTabLogin"
+            onclick="setEmailAuthMode('login')"
+            class="flex-1 py-2 px-3 rounded-lg text-xs font-bold cursor-pointer"
+          >
+            تسجيل دخول
+          </button>
+          <button
+            type="button"
+            id="emailTabSignup"
+            onclick="setEmailAuthMode('signup')"
+            class="flex-1 py-2 px-3 rounded-lg text-xs font-bold cursor-pointer"
+          >
+            إنشاء حساب
+          </button>
+        </div>
 
-  <form id="emailAuthForm" class="space-y-3">
-    <input
-      type="email"
-      id="authEmailInput"
-      required
-      autocomplete="email"
-      placeholder="البريد الإلكتروني"
-      class="w-full rounded-xl px-4 py-2.5 text-sm subtle-box"
-    />
-    <input
-      type="password"
-      id="authPasswordInput"
-      required
-      minlength="6"
-      autocomplete="current-password"
-      placeholder="كلمة المرور (6 أحرف على الأقل)"
-      class="w-full rounded-xl px-4 py-2.5 text-sm subtle-box"
-    />
-    <button
-      type="submit"
-      id="emailAuthSubmitBtn"
-      class="w-full accent-btn py-2.5 px-4 rounded-xl text-sm font-bold cursor-pointer"
-    >
-      تسجيل الدخول
-    </button>
-  </form>
+        <form id="emailAuthForm" class="space-y-3">
+          <input
+            type="email"
+            id="authEmailInput"
+            required
+            autocomplete="email"
+            placeholder="البريد الإلكتروني"
+            class="w-full rounded-xl px-4 py-2.5 text-sm subtle-box"
+          />
+          <input
+            type="password"
+            id="authPasswordInput"
+            required
+            minlength="6"
+            autocomplete="current-password"
+            placeholder="كلمة المرور (6 أحرف على الأقل)"
+            class="w-full rounded-xl px-4 py-2.5 text-sm subtle-box"
+          />
+          <button
+            type="submit"
+            id="emailAuthSubmitBtn"
+            class="w-full accent-btn py-2.5 px-4 rounded-xl text-sm font-bold cursor-pointer"
+          >
+            تسجيل الدخول
+          </button>
+        </form>
 
-     <div class="relative py-1 text-center">
-    <span class="text-xs" style="color: var(--text-muted);">أو</span>
-  </div>
-  
-  <button
-    type="button"
-    id="google-login-btn"
-    class="w-full rounded-xl text-sm font-bold cursor-pointer"
-    style="display:block !important; height:44px !important; padding:0 16px !important; background-color:#ffffff !important; color:#3c4043 !important; border:1px solid #dadce0 !important;"
-  >
-    <span style="display:flex !important; flex-direction:row !important; align-items:center !important; justify-content:center !important; gap:10px !important; width:100% !important; height:100% !important;">
-      <svg width="20" height="20" viewBox="0 0 48 48" aria-hidden="true" style="display:block !important; flex:0 0 20px !important; position:static !important; margin:0 !important;">
-        <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/>
-        <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/>
-        <path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/>
-        <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/>
-      </svg>
-      <span style="display:block !important; line-height:1 !important; margin:0 !important;">دخول عبر Google</span>
-    </span>
-  </button>
-  
-  <button
-    type="button"
-    onclick="proceedToProfileSetup()"
-    class="w-full subtle-box py-2.5 px-4 rounded-xl text-xs font-semibold cursor-pointer"
-  >
-    متابعة كزائر بدون حساب
-  </button>
-</div>
+        <div class="relative py-1 text-center">
+          <span class="text-xs" style="color: var(--text-muted);">أو</span>
+        </div>
+
+        <button
+          type="button"
+          id="google-login-btn"
+          class="w-full rounded-xl text-sm font-bold cursor-pointer"
+          style="display:block !important; height:44px !important; padding:0 16px !important; background-color:#ffffff !important; color:#3c4043 !important; border:1px solid #dadce0 !important;"
+        >
+          <span style="display:flex !important; flex-direction:row !important; align-items:center !important; justify-content:center !important; gap:10px !important; width:100% !important; height:100% !important;">
+            <svg width="20" height="20" viewBox="0 0 48 48" aria-hidden="true" style="display:block !important; flex:0 0 20px !important; position:static !important; margin:0 !important;">
+              <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/>
+              <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/>
+              <path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/>
+              <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/>
+            </svg>
+            <span style="display:block !important; line-height:1 !important; margin:0 !important;">دخول عبر Google</span>
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onclick="proceedToProfileSetup()"
+          class="w-full subtle-box py-2.5 px-4 rounded-xl text-xs font-semibold cursor-pointer"
+        >
+          متابعة كزائر بدون حساب
+        </button>
+      </div>
+
       <!-- الخطوة 2: تظهر بعدها لإدخال الاسم وموعد الاختبار والخطة -->
       <div id="profileSetupStep" class="hidden space-y-6">
         <div class="flex items-start justify-between gap-3">
@@ -201,8 +202,9 @@
       </div>
     </div>
   </div>
+
   <!-- =========================================================
-       2. الهيكل الرئيسي للمنصة (شريط جانبي + صفحات)
+  2. الهيكل الرئيسي للمنصة (شريط جانبي + صفحات)
   ========================================================== -->
   <div id="mainApp" class="hidden min-h-screen flex flex-col lg:flex-row">
 
@@ -216,7 +218,20 @@
         </button>
         <span class="font-bold text-base">منصة ستيب</span>
       </div>
-      <span id="mobileDaysBadge" class="accent-badge text-xs font-semibold px-2.5 py-1 rounded-full"></span>
+      <div class="flex items-center gap-2">
+        <span id="mobileDaysBadge" class="accent-badge text-xs font-semibold px-2.5 py-1 rounded-full"></span>
+        <button
+          type="button"
+          onclick="navigateTo('profile')"
+          class="w-9 h-9 rounded-full elevated-box flex items-center justify-center overflow-hidden cursor-pointer shrink-0 border"
+          style="border-color: var(--accent-border);"
+          title="الصفحة الشخصية"
+          aria-label="الصفحة الشخصية"
+        >
+          <img data-user-avatar-img class="w-full h-full object-cover hidden" alt="صورة المستخدم" />
+          <span data-user-avatar-fallback class="text-xs font-bold" style="color: var(--accent-text);">م</span>
+        </button>
+      </div>
     </header>
 
     <!-- طبقة خلفية للجوال -->
@@ -266,6 +281,13 @@
             <span id="sidebarMistakesTotal" class="text-xs px-2 py-0.5 rounded-full elevated-box">0</span>
           </button>
 
+          <button data-nav="profile" class="nav-btn w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm text-right cursor-pointer transition">
+            <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" />
+            </svg>
+            <span>الصفحة الشخصية</span>
+          </button>
+
           <button data-nav="settings" class="nav-btn w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm text-right cursor-pointer transition">
             <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
               <path stroke-linecap="round" stroke-linejoin="round" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z" />
@@ -286,6 +308,23 @@
 
     <!-- منطقة المحتوى الرئيسية -->
     <main class="flex-1 min-w-0 p-4 sm:p-6 lg:p-8 max-w-6xl mx-auto w-full">
+
+      <!-- شريط أعلى يسار في الشاشات الكبيرة لفتح الصفحة الشخصية -->
+      <div class="hidden lg:flex items-center justify-between mb-6">
+        <button
+          type="button"
+          onclick="navigateTo('profile')"
+          class="elevated-box px-3.5 py-2 rounded-xl flex items-center gap-2.5 cursor-pointer hover:opacity-95 transition"
+          title="فتح الصفحة الشخصية"
+        >
+          <span class="w-8 h-8 rounded-full subtle-box flex items-center justify-center overflow-hidden shrink-0 border" style="border-color: var(--accent-border);">
+            <img data-user-avatar-img class="w-full h-full object-cover hidden" alt="صورة المستخدم" />
+            <span data-user-avatar-fallback class="text-xs font-bold" style="color: var(--accent-text);">م</span>
+          </span>
+          <span class="text-xs font-bold" data-topbar-user-name>الصفحة الشخصية</span>
+        </button>
+        <span id="topbarAccountBadge" class="text-xs px-3 py-1 rounded-full subtle-box" style="color: var(--text-muted);">وضع الزائر</span>
+      </div>
 
       <!-- القسم 1: الرئيسية -->
       <section id="view-dashboard" class="space-y-6 view-enter">
@@ -406,7 +445,109 @@
         <div id="mistakeSectionItems" class="space-y-4"></div>
       </section>
 
-      <!-- القسم 4: الإعدادات -->
+      <!-- القسم 4: الصفحة الشخصية -->
+      <section id="view-profile" class="hidden space-y-6 view-enter">
+        <div class="surface-card rounded-2xl p-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+          <div class="flex items-center gap-4">
+            <div class="w-16 h-16 rounded-2xl subtle-box flex items-center justify-center overflow-hidden shrink-0 border" style="border-color: var(--accent-border);">
+              <img data-user-avatar-img class="w-full h-full object-cover hidden" alt="الصورة الشخصية" />
+              <span data-user-avatar-fallback class="text-xl font-bold" style="color: var(--accent-text);">م</span>
+            </div>
+            <div class="space-y-1">
+              <div class="flex flex-wrap items-center gap-2">
+                <h1 id="profileDisplayName" class="text-xl sm:text-2xl font-bold">بطل ستيب</h1>
+                <span id="profileAccountTypeBadge" class="accent-badge text-xs font-semibold px-2.5 py-0.5 rounded-full">وضع الزائر</span>
+              </div>
+              <p id="profileGoalPreview" class="text-xs sm:text-sm" style="color: var(--text-secondary);">
+                الهدف: الوصول لأعلى درجة في اختبار STEP بثبات وهدوء.
+              </p>
+            </div>
+          </div>
+
+          <div class="flex flex-wrap gap-2">
+            <button type="button" onclick="syncProgressNow()" class="accent-btn px-4 py-2 rounded-xl text-xs font-semibold cursor-pointer">
+              مزامنة الآن
+            </button>
+            <button id="logout-btn" type="button" class="elevated-box px-4 py-2 rounded-xl text-xs font-semibold cursor-pointer">
+              تسجيل الخروج
+            </button>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          <div class="surface-card rounded-2xl p-4">
+            <div class="text-xs" style="color: var(--text-muted);">الدروس المنجزة</div>
+            <div id="profileCompletedLessonsCount" class="text-2xl font-bold mt-1" style="color: var(--accent-text);">0</div>
+          </div>
+          <div class="surface-card rounded-2xl p-4">
+            <div class="text-xs" style="color: var(--text-muted);">الكويزات المحلولة</div>
+            <div id="profileCompletedQuizzesCount" class="text-2xl font-bold mt-1" style="color: var(--accent-text);">0</div>
+          </div>
+          <div class="surface-card rounded-2xl p-4">
+            <div class="text-xs" style="color: var(--text-muted);">إجمالي الأخطاء المسجلة</div>
+            <div id="profileMistakesCount" class="text-2xl font-bold mt-1" style="color: var(--accent-text);">0</div>
+          </div>
+        </div>
+
+        <div class="surface-card rounded-2xl p-5 sm:p-6 space-y-5">
+          <h2 class="text-base font-bold">تخصيص الصورة والبيانات</h2>
+
+          <div class="space-y-3">
+            <label class="block text-xs font-semibold" style="color: var(--text-secondary);">تغيير الصورة الشخصية</label>
+            <div class="flex flex-wrap items-center gap-3">
+              <label class="elevated-box px-4 py-2 rounded-xl text-xs font-semibold cursor-pointer hover:opacity-90">
+                <span>رفع صورة من الجهاز</span>
+                <input id="profileAvatarUpload" type="file" accept="image/*" class="hidden" onchange="handleAvatarFileUpload(event)" />
+              </label>
+              <button type="button" onclick="resetCustomAvatar()" class="subtle-box px-3.5 py-2 rounded-xl text-xs font-medium cursor-pointer">
+                إزالة الصورة
+              </button>
+            </div>
+
+            <div class="flex flex-wrap gap-2 pt-1">
+              <button type="button" onclick="pickPresetAvatar('🚀')" class="elevated-box px-3 py-1.5 rounded-xl text-xs cursor-pointer">🚀 صاروخ</button>
+              <button type="button" onclick="pickPresetAvatar('🎯')" class="elevated-box px-3 py-1.5 rounded-xl text-xs cursor-pointer">🎯 هدف</button>
+              <button type="button" onclick="pickPresetAvatar('📚')" class="elevated-box px-3 py-1.5 rounded-xl text-xs cursor-pointer">📚 مذاكرة</button>
+              <button type="button" onclick="pickPresetAvatar('⚡')" class="elevated-box px-3 py-1.5 rounded-xl text-xs cursor-pointer">⚡ تركيز</button>
+            </div>
+          </div>
+
+          <form id="profilePageForm" class="pt-4 border-t grid grid-cols-1 sm:grid-cols-2 gap-4" style="border-color: var(--border-color);">
+            <div>
+              <label for="profileNameInput" class="block text-xs mb-1" style="color: var(--text-muted);">الاسم</label>
+              <input id="profileNameInput" type="text" required class="w-full rounded-xl px-3.5 py-2.5 text-sm outline-none subtle-box" />
+            </div>
+
+            <div>
+              <label for="profileExamDateInput" class="block text-xs mb-1" style="color: var(--text-muted);">موعد الاختبار</label>
+              <input id="profileExamDateInput" type="date" required class="w-full rounded-xl px-3.5 py-2.5 text-sm outline-none subtle-box" />
+            </div>
+
+            <div>
+              <label for="profilePlanSelect" class="block text-xs mb-1" style="color: var(--text-muted);">الخطة الدراسية</label>
+              <select id="profilePlanSelect" class="w-full rounded-xl px-3.5 py-2.5 text-sm outline-none subtle-box">
+                <option value="month">خطة شهر (30 يوم)</option>
+                <option value="15days">خطة 15 يوم</option>
+                <option value="week">خطة أسبوع (7 أيام)</option>
+                <option value="quick">التأسيس المستعجل</option>
+              </select>
+            </div>
+
+            <div>
+              <label for="profileGoalInput" class="block text-xs mb-1" style="color: var(--text-muted);">هدفك أو رسالتك لنفسك</label>
+              <input id="profileGoalInput" type="text" placeholder="مثال: درجة ممتازة في STEP بإذن الله" class="w-full rounded-xl px-3.5 py-2.5 text-sm outline-none subtle-box" />
+            </div>
+
+            <div class="sm:col-span-2 pt-1">
+              <button type="submit" class="accent-btn w-full py-2.5 px-4 rounded-xl text-sm font-semibold cursor-pointer">
+                حفظ التعديلات الشخصية
+              </button>
+            </div>
+          </form>
+        </div>
+      </section>
+
+      <!-- القسم 5: الإعدادات -->
       <section id="view-settings" class="hidden space-y-6 view-enter">
         <div>
           <h1 class="text-2xl font-bold">الإعدادات</h1>
@@ -594,7 +735,7 @@
   </div>
 
   <!-- =========================================================
-       3. صفحة / نافذة الاختبار المستقلة (Standalone Quiz Runner)
+  3. صفحة / نافذة الاختبار المستقلة (Standalone Quiz Runner)
   ========================================================== -->
   <div id="quizRunnerModal" class="fixed inset-0 z-50 hidden overflow-y-auto" style="background-color: var(--bg-app);">
     <div class="min-h-screen flex flex-col justify-between max-w-4xl mx-auto p-4 sm:p-6 lg:p-8">
