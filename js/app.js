@@ -25,6 +25,7 @@ if (window.supabase && typeof window.supabase.createClient === 'function') {
   window.sbClient = sbClient;
 }
 
+// دالة مساعدة لأي طلب fetch يدوي إلى Supabase لضمان وجود apikey دائماً
 async function supabaseRestFetch(path, options = {}) {
   const sessionResp = sbClient ? await sbClient.auth.getSession() : { data: { session: null } };
   const token = sessionResp?.data?.session?.access_token || SUPABASE_ANON_KEY;
@@ -332,37 +333,28 @@ function backToAuthGate() {
   setOnboardingStep('auth');
 }
 
-function renderProfileSection() {
-  renderProfileAvatarBadges();
+function updateAuthUI(user) {
+  const statusEl = document.getElementById('auth-status');
+  const loginBtn = document.getElementById('google-login-btn');
+  const logoutBtn = document.getElementById('logout-btn');
 
-  const nameEl = document.getElementById('profileDisplayName');
-  const accBadgeEl = document.getElementById('profileAccountTypeBadge');
-  const lessonsEl = document.getElementById('profileCompletedLessonsCount');
-  const quizzesEl = document.getElementById('profileCompletedQuizzesCount');
-  const mistakesEl = document.getElementById('profileMistakesCount');
-
-  if (nameEl) nameEl.textContent = (state.profile?.name || '').trim() || 'بطل ستيب';
-  if (accBadgeEl) {
-    accBadgeEl.textContent = currentUser ? (currentUser.email || 'حساب متصل') : 'وضع الزائر';
-  }
-  if (lessonsEl) lessonsEl.textContent = state.completedLessons.length;
-  if (quizzesEl) quizzesEl.textContent = state.completedQuizzes.length;
-  if (mistakesEl) {
-    mistakesEl.textContent =
-      (state.mistakes.grammar?.length || 0) +
-      (state.mistakes.reading?.length || 0) +
-      (state.mistakes.listening?.length || 0);
+  if (user) {
+    guestEnteredSetup = true;
   }
 
-  const pName = document.getElementById('profileNameInput');
-  const pDate = document.getElementById('profileExamDateInput');
-  const pPlan = document.getElementById('profilePlanSelect');
+  if (statusEl) {
+    statusEl.textContent = user ? (user.email || 'حساب متصل') : 'وضع الزائر (محلي)';
+  }
+  if (loginBtn) {
+    loginBtn.style.display = user ? 'none' : 'block';
+  }
+  if (logoutBtn) {
+    logoutBtn.style.setProperty('display', 'inline-flex', 'important');
+    logoutBtn.style.setProperty('background-color', '#dc2626', 'important');
+    logoutBtn.style.setProperty('color', '#ffffff', 'important');
+    logoutBtn.style.setProperty('border', '1px solid #ef4444', 'important');
+  }
 
-  if (pName && document.activeElement !== pName) pName.value = state.profile.name || '';
-  if (pDate && document.activeElement !== pDate) pDate.value = state.profile.examDate || '';
-  if (pPlan && document.activeElement !== pPlan) pPlan.value = state.profile.plan || 'month';
-}
-  renderProfileAvatarBadges();
   if (!state.onboarded) {
     setOnboardingStep(user || guestEnteredSetup ? 'profile' : 'auth');
   }
@@ -407,7 +399,7 @@ function getDefaultState() {
   const defaultExam = new Date(Date.now() + 25 * 24 * 60 * 60 * 1000).toISOString().split('T')[0];
   return {
     onboarded: false,
-    profile: { name: '', examDate: defaultExam, plan: 'month', avatar: '' },
+    profile: { name: '', examDate: defaultExam, plan: 'month' },
     appearance: { mode: 'dark', accent: DEFAULT_ACCENT_COLOR },
     completedLessons: [],
     completedQuizzes: [],
@@ -484,7 +476,7 @@ function generateVerificationCode() {
 }
 
 /* =====================================================================
-   الثيم والألوان
+   الثيم: ألوان مبنية من لون المنصة (#375b9a) + أزرار مسطحة + فيد خلفية
 ===================================================================== */
 function isDarkThemeActive() {
   return state.appearance.mode !== 'light';
@@ -602,12 +594,35 @@ function injectThemeStyles() {
   const style = document.createElement('style');
   style.id = 'platformThemeStyles';
   style.textContent = `
-    html, body { background-color: var(--bg-solid, #080d17) !important; background-image: none !important; }
+    html, body { background-color: var(--bg-solid, #080d17) !important; background-image: none !important; max-width: 100%; overflow-x: hidden; }
     body::before {
       content: ''; position: fixed; inset: 0; z-index: 0;
       pointer-events: none; background: var(--page-glow);
     }
-    #mainApp, #onboardingScreen { position: relative; z-index: 1; background: transparent !important; }
+    #mainApp, #onboardingScreen { position: relative; z-index: 1; background: transparent !important; max-width: 100%; overflow-x: hidden; }
+
+    /* إصلاح خروج حقل التاريخ (input[type="date"]) على الجوال */
+    input, select, textarea {
+      box-sizing: border-box !important;
+      max-width: 100% !important;
+      min-width: 0 !important;
+    }
+    input[type="date"] {
+      display: block !important;
+      width: 100% !important;
+      max-width: 100% !important;
+      min-width: 0 !important;
+      -webkit-appearance: none;
+      appearance: none;
+      text-align: right;
+    }
+    @media (max-width: 640px) {
+      input[type="date"] {
+        font-size: 13px !important;
+        padding-left: 10px !important;
+        padding-right: 10px !important;
+      }
+    }
 
     #sidebar, aside {
       background: var(--sidebar-bg) !important;
@@ -662,6 +677,15 @@ function injectThemeStyles() {
       background-color: var(--soft) !important;
       color: var(--accent-text) !important;
       border-color: var(--soft-border) !important;
+    }
+
+    #logout-btn {
+      background-color: #dc2626 !important;
+      color: #ffffff !important;
+      border: 1px solid #ef4444 !important;
+    }
+    #logout-btn:hover {
+      background-color: #b91c1c !important;
     }
 
     .accent-btn:active:not(:disabled) { transform: scale(.98); }
@@ -745,7 +769,7 @@ function setAccentColor(hex) {
 }
 
 /* =====================================================================
-   التنقل والقوائم والشارة والصفحة الشخصية
+   التنقل والقوائم (اختبارات محاكية + روابط تهمك فوق الإعدادات) + BETA
 ===================================================================== */
 function showToast(msg) {
   const toast = document.getElementById('toast');
@@ -1080,7 +1104,7 @@ function closeSidebar() {
 }
 
 /* =====================================================================
-   تذييل واحد نظيف
+   تذييل واحد نظيف بأيقونة التيليجرام والعبارة الجديدة أسفله
 ===================================================================== */
 function hideLegacyCreditCardsSafely() {
   const mainApp = document.getElementById('mainApp');
@@ -1172,7 +1196,7 @@ function mountCleanFooterInsideContentArea() {
 }
 
 /* =====================================================================
-   لون إنجاز الدرس + نافذة تأكيد الإنجاز + تقرير الكويز
+   لون أخضر أخف وعصري لإنجاز الدرس + زر تحديد كمكتمل خفيف غير غامق
 ===================================================================== */
 function getCompletedLessonVisuals(isCompleted) {
   if (!isCompleted) {
@@ -1206,6 +1230,9 @@ function getUncompletedActionBtnStyle() {
     : 'background-color: rgba(15, 23, 42, 0.03); color: var(--text-secondary); border: 1px solid rgba(15, 23, 42, 0.14);';
 }
 
+/* =====================================================================
+   نافذة تأكيد الإنجاز لمن لم يحل الكويز (خلفية صلبة غير شفافة)
+===================================================================== */
 function ensureUnfinishedQuizModal() {
   if (document.getElementById('unsolvedQuizConfirmModal')) return;
   const dark = isDarkThemeActive();
@@ -1278,6 +1305,9 @@ function confirmMarkLessonComplete() {
   }
 }
 
+/* =====================================================================
+   نافذة تقرير الكويز بعد الانتهاء (الدرجة + الوقت + كلام مناسب)
+===================================================================== */
 function ensureQuizReportModal() {
   if (document.getElementById('quizReportModal')) return;
   const dark = isDarkThemeActive();
@@ -1360,36 +1390,37 @@ function formatDurationArabic(totalSeconds) {
 }
 
 function buildQuizReportCommentary(correctCount, totalCount, pct, elapsedSeconds) {
+  const name = (state.profile.name || '').trim() || 'بطل';
   const wrongCount = Math.max(0, totalCount - correctCount);
   const timeText = formatDurationArabic(elapsedSeconds).readable;
 
   if (correctCount === totalCount && totalCount > 0) {
     return {
-      heading: 'النتيجة: درجة كاملة',
-      body: `تم حل جميع الأسئلة (${correctCount} من ${totalCount}) خلال ${timeText}.`,
+      heading: `ممتاز يا ${name}، درجة كاملة!`,
+      body: `أنهيت الكويز بدون أي خطأ خلال ${timeText}. تركيزك ممتاز وتطبيقك للقاعدة واضح، كمل بنفس الأسلوب.`,
       boxClass: 'border-emerald-400/35 bg-emerald-500/15 text-emerald-200'
     };
   }
 
   if (pct >= 70) {
     return {
-      heading: 'النتيجة: أداء جيد',
-      body: `الدرجة ${correctCount} من ${totalCount} في ${timeText}. المتبقي ${wrongCount} ${wrongCount === 1 ? 'سؤال' : 'أسئلة'} في بنك الأخطاء.`,
+      heading: `أداء جيد جداً يا ${name}`,
+      body: `حققت ${correctCount} من ${totalCount} في ${timeText}. باقي لك ${wrongCount} ${wrongCount === 1 ? 'سؤال' : 'أسئلة'} فقط؛ راجعها في بنك الأخطاء لتثبيت الفكرة بالكامل.`,
       boxClass: 'border-teal-400/35 bg-teal-500/15 text-teal-200'
     };
   }
 
   if (pct >= 50) {
     return {
-      heading: 'النتيجة: متوسطة',
-      body: `الدرجة ${correctCount} من ${totalCount} في ${timeText}. تم حفظ الأسئلة غير الصحيحة في بنك الأخطاء.`,
+      heading: `بداية طيبة وتحتاج تثبيت بسيط يا ${name}`,
+      body: `أنهيت الكويز خلال ${timeText} بدرجة ${correctCount} من ${totalCount}. تم حفظ الأخطاء في بنك الأخطاء لتراجعها وتفهم سببها بهدوء.`,
       boxClass: 'border-amber-400/35 bg-amber-500/15 text-amber-200'
     };
   }
 
   return {
-    heading: 'النتيجة: تحتاج مراجعة',
-    body: `الدرجة ${correctCount} من ${totalCount} في ${timeText}. يمكن مراجعة الأسئلة غير الصحيحة من بنك الأخطاء.`,
+    heading: `فرصة ممتازة للتطوير يا ${name}`,
+    body: `الدرجة ${correctCount} من ${totalCount} في ${timeText}. راجع الشرح والأمثلة ثم عد للأسئلة في بنك الأخطاء وستلاحظ تحسناً سريعاً.`,
     boxClass: 'border-rose-400/35 bg-rose-500/15 text-rose-200'
   };
 }
@@ -1974,7 +2005,7 @@ function toggleLessonComplete(lessonId) {
 }
 
 /* =====================================================================
-   قسم اختبارات محاكية وروابط تهمك
+   قسم اختبارات محاكية
 ===================================================================== */
 function renderMocksSection() {
   ensureExtraViewsExist();
@@ -2017,6 +2048,9 @@ function renderMocksSection() {
   applySectionFade();
 }
 
+/* =====================================================================
+   قسم روابط تهمك
+===================================================================== */
 function isTelegramResourceLink(link) {
   const url = String(link?.url || '').toLowerCase();
   const text = `${link?.title || ''} ${link?.subtitle || ''}`.toLowerCase();
@@ -2071,7 +2105,39 @@ function renderLinksSection() {
 }
 
 /* =====================================================================
-   صفحة الاختبار المستقلة
+   الصفحة الشخصية
+===================================================================== */
+function renderProfileSection() {
+  const nameEl = document.getElementById('profileDisplayName');
+  const accBadgeEl = document.getElementById('profileAccountTypeBadge');
+  const lessonsEl = document.getElementById('profileCompletedLessonsCount');
+  const quizzesEl = document.getElementById('profileCompletedQuizzesCount');
+  const mistakesEl = document.getElementById('profileMistakesCount');
+
+  if (nameEl) nameEl.textContent = (state.profile?.name || '').trim() || 'بطل ستيب';
+  if (accBadgeEl) {
+    accBadgeEl.textContent = currentUser ? (currentUser.email || 'حساب متصل') : 'وضع الزائر';
+  }
+  if (lessonsEl) lessonsEl.textContent = state.completedLessons.length;
+  if (quizzesEl) quizzesEl.textContent = state.completedQuizzes.length;
+  if (mistakesEl) {
+    mistakesEl.textContent =
+      (state.mistakes.grammar?.length || 0) +
+      (state.mistakes.reading?.length || 0) +
+      (state.mistakes.listening?.length || 0);
+  }
+
+  const pName = document.getElementById('profileNameInput');
+  const pDate = document.getElementById('profileExamDateInput');
+  const pPlan = document.getElementById('profilePlanSelect');
+
+  if (pName && document.activeElement !== pName) pName.value = state.profile.name || '';
+  if (pDate && document.activeElement !== pDate) pDate.value = state.profile.examDate || '';
+  if (pPlan && document.activeElement !== pPlan) pPlan.value = state.profile.plan || 'month';
+}
+
+/* =====================================================================
+   صفحة الاختبار المستقلة + نافذة التقرير بعد الكويز
 ===================================================================== */
 function openLessonQuiz(section, lessonId) {
   const units = getSafeUnits();
@@ -2393,112 +2459,6 @@ function renderMistakesSection() {
 }
 
 /* =====================================================================
-   الصفحة الشخصية وتغيير الصورة
-===================================================================== */
-function getUserInitials() {
-  const clean = (state.profile?.name || '').trim();
-  if (!clean) return 'م';
-  return clean.slice(0, 2);
-}
-
-function renderProfileAvatarBadges() {
-  const avatar = state.profile?.avatar || '';
-  const isDataOrUrl = avatar.startsWith('data:image') || avatar.startsWith('http');
-  const initials = getUserInitials();
-
-  document.querySelectorAll('[data-user-avatar-img]').forEach(img => {
-    if (isDataOrUrl) {
-      img.src = avatar;
-      img.classList.remove('hidden');
-    } else {
-      img.removeAttribute('src');
-      img.classList.add('hidden');
-    }
-  });
-
-  document.querySelectorAll('[data-user-avatar-fallback]').forEach(span => {
-    if (isDataOrUrl) {
-      span.classList.add('hidden');
-    } else {
-      span.textContent = avatar || initials;
-      span.classList.remove('hidden');
-    }
-  });
-
-  const topName = document.querySelector('[data-topbar-user-name]');
-  if (topName) {
-    topName.textContent = (state.profile?.name || '').trim() || 'الصفحة الشخصية';
-  }
-
-  const accBadge = document.getElementById('topbarAccountBadge');
-  if (accBadge) {
-    accBadge.textContent = currentUser ? (currentUser.email || 'حساب متصل') : 'وضع الزائر';
-  }
-}
-
-function handleAvatarFileUpload(event) {
-  const file = event?.target?.files?.[0];
-  if (!file) return;
-  if (!file.type.startsWith('image/')) {
-    showToast('اختر ملف صورة صالح.');
-    return;
-  }
-  const reader = new FileReader();
-  reader.onload = () => {
-    state.profile.avatar = String(reader.result || '');
-    saveState();
-    renderProfileSection();
-    showToast('تم تحديث الصورة الشخصية.');
-  };
-  reader.readAsDataURL(file);
-}
-
-function pickPresetAvatar(symbol) {
-  state.profile.avatar = symbol;
-  saveState();
-  renderProfileSection();
-  showToast('تم اختيار الرمز الشخصي.');
-}
-
-function resetCustomAvatar() {
-  state.profile.avatar = '';
-  saveState();
-  renderProfileSection();
-  showToast('تمت إزالة الصورة الشخصية.');
-}
-
-function renderProfileSection() {
-  renderProfileAvatarBadges();
-
-  const nameEl = document.getElementById('profileDisplayName');
-  const accBadgeEl = document.getElementById('profileAccountTypeBadge');
-  const lessonsEl = document.getElementById('profileCompletedLessonsCount');
-  const quizzesEl = document.getElementById('profileCompletedQuizzesCount');
-  const mistakesEl = document.getElementById('profileMistakesCount');
-
-  if (nameEl) nameEl.textContent = (state.profile?.name || '').trim() || 'بطل ستيب';
-  if (accBadgeEl) {
-    accBadgeEl.textContent = currentUser ? (currentUser.email || 'حساب متصل') : 'وضع الزائر';
-  }
-  if (lessonsEl) lessonsEl.textContent = state.completedLessons.length;
-  if (quizzesEl) quizzesEl.textContent = state.completedQuizzes.length;
-  if (mistakesEl) {
-    mistakesEl.textContent =
-      (state.mistakes.grammar?.length || 0) +
-      (state.mistakes.reading?.length || 0) +
-      (state.mistakes.listening?.length || 0);
-  }
-
-  const pName = document.getElementById('profileNameInput');
-  const pDate = document.getElementById('profileExamDateInput');
-  const pPlan = document.getElementById('profilePlanSelect');
-
-  if (pName && document.activeElement !== pName) pName.value = state.profile.name || '';
-  if (pDate && document.activeElement !== pDate) pDate.value = state.profile.examDate || '';
-  if (pPlan && document.activeElement !== pPlan) pPlan.value = state.profile.plan || 'month';
-}
-
-/* =====================================================================
    الإعدادات
 ===================================================================== */
 function renderColorPresets() {
@@ -2772,7 +2732,7 @@ document.addEventListener('DOMContentLoaded', () => {
       applyPlanToUnitsAndSections(plan);
       saveState();
       renderAll();
-      showToast('تم حفظ بيانات الصفحة الشخصية.');
+      showToast('تم حفظ التعديلات الشخصية.');
     });
   }
 
