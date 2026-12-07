@@ -4434,3 +4434,94 @@ document.addEventListener('DOMContentLoaded', () => {
     mountButtonsUnderAvatar();
   }
 })();
+/* =====================================================================
+   تثبيت ترتيب القائمة الجانبية بشكل آمن (بدون حوسة عند الضغط)
+===================================================================== */
+(function () {
+  let isReorderingNav = false;
+
+  function applyCleanSidebarOrder() {
+    if (isReorderingNav) return;
+
+    const sampleBtn = document.querySelector('.nav-btn');
+    const nav = sampleBtn ? sampleBtn.parentElement : null;
+    if (!nav) return;
+
+    isReorderingNav = true;
+    try {
+      const allBtns = Array.from(nav.querySelectorAll('.nav-btn'));
+      if (!allBtns.length) return;
+
+      // ترتيب أساسي واضح يضع الحساني فوق بنك الأخطاء، والصفحة الشخصية فوق الإعدادات،
+      // مع الإبقاء على الاختبارات المحاكية والروابط في ترتيبها الطبيعي دون دفعها للأسفل
+      const preferredOrder = [
+        'dashboard',
+        'plan',
+        'hassani',
+        'mocks',
+        'links',
+        'mistakes',
+        'profile',
+        'settings'
+      ];
+
+      const map = new Map();
+      allBtns.forEach(btn => {
+        const key = btn.dataset.nav;
+        if (key && !map.has(key)) {
+          map.set(key, btn);
+        }
+      });
+
+      const orderedNodes = [];
+      preferredOrder.forEach(key => {
+        if (map.has(key)) {
+          orderedNodes.push(map.get(key));
+          map.delete(key);
+        }
+      });
+
+      // إضافة أي أزرار أخرى موجودة في القائمة بنفس ترتيبها الأصلي
+      allBtns.forEach(btn => {
+        if (map.has(btn.dataset.nav)) {
+          orderedNodes.push(btn);
+          map.delete(btn.dataset.nav);
+        }
+      });
+
+      // إعادة الإدراج فقط إذا كان الترتيب الحالي مختلفاً بالفعل
+      const currentOrder = Array.from(nav.querySelectorAll('.nav-btn'));
+      const isDifferent =
+        currentOrder.length !== orderedNodes.length ||
+        orderedNodes.some((node, idx) => currentOrder[idx] !== node);
+
+      if (isDifferent) {
+        orderedNodes.forEach(node => nav.appendChild(node));
+      }
+    } finally {
+      isReorderingNav = false;
+    }
+  }
+
+  document.addEventListener('DOMContentLoaded', () => {
+    applyCleanSidebarOrder();
+    setTimeout(applyCleanSidebarOrder, 200);
+  });
+
+  if (document.readyState === 'interactive' || document.readyState === 'complete') {
+    applyCleanSidebarOrder();
+  }
+
+  // مراقبة تغيرات القائمة فقط عند إضافة أو إزالة أزرار، وليس عند كل ضغطة
+  const sampleForObserver = document.querySelector('.nav-btn');
+  if (sampleForObserver && sampleForObserver.parentElement && typeof MutationObserver !== 'undefined') {
+    const observer = new MutationObserver((mutations) => {
+      if (isReorderingNav) return;
+      const structuralChange = mutations.some(m => m.type === 'childList' && (m.addedNodes.length > 0 || m.removedNodes.length > 0));
+      if (structuralChange) {
+        applyCleanSidebarOrder();
+      }
+    });
+    observer.observe(sampleForObserver.parentElement, { childList: true });
+  }
+})();
