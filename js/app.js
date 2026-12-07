@@ -2187,7 +2187,7 @@ function injectProfileAvatarStyles() {
       display: flex;
       align-items: center;
       justify-content: center;
-      background: rgba(8, 13, 23, 0.45);
+      background: rgba(8, 13, 23, 0.48);
       color: #ffffff;
       opacity: 0;
       pointer-events: none;
@@ -2216,20 +2216,40 @@ function injectProfileAvatarStyles() {
   document.head.appendChild(style);
 }
 
-function handleProfileAvatarFileChange(e) {
-  const file = e?.target?.files?.[0];
+function syncAllUserAvatarsEverywhere() {
+  const avatarData = state.profile?.avatar || '';
+  const initialChar = ((state.profile?.name || '').trim() || 'م').charAt(0).toUpperCase();
+
+  document.querySelectorAll('[data-user-avatar-img]').forEach(img => {
+    if (avatarData) {
+      img.src = avatarData;
+      img.classList.remove('hidden');
+    } else {
+      img.removeAttribute('src');
+      img.classList.add('hidden');
+    }
+  });
+
+  document.querySelectorAll('[data-user-avatar-fallback]').forEach(el => {
+    el.textContent = initialChar;
+    el.classList.toggle('hidden', Boolean(avatarData));
+  });
+}
+
+function handleAvatarFileUpload(event) {
+  const file = event?.target?.files?.[0];
   if (!file) return;
 
   if (!file.type.startsWith('image/')) {
     showToast('اختر ملف صورة صالح (JPG أو PNG أو WebP).');
-    e.target.value = '';
+    event.target.value = '';
     return;
   }
 
   const maxBytes = 3 * 1024 * 1024;
   if (file.size > maxBytes) {
     showToast('حجم الصورة كبير؛ اختر صورة أقل من 3 ميجابايت.');
-    e.target.value = '';
+    event.target.value = '';
     return;
   }
 
@@ -2253,7 +2273,7 @@ function handleProfileAvatarFileChange(e) {
     showToast('حدث خطأ أثناء تحميل الصورة.');
   };
   reader.readAsDataURL(file);
-  e.target.value = '';
+  event.target.value = '';
 }
 
 function mountInteractiveProfileAvatar() {
@@ -2261,47 +2281,45 @@ function mountInteractiveProfileAvatar() {
   const profileView = document.getElementById('view-profile');
   if (!profileView) return;
 
-  profileView.querySelectorAll('[data-legacy-avatar-btn], #changeAvatarBtn, #uploadAvatarBtn, #removeAvatarBtn').forEach(btn => {
-    btn.remove();
+  // حذف أي أزرار قديمة لرفع/إزالة الصورة أو اختيار إيموجي إن وُجدت
+  profileView.querySelectorAll('label[for="profileAvatarUpload"], #profileAvatarUpload, button[onclick*="resetCustomAvatar"], button[onclick*="pickPresetAvatar"]').forEach(el => {
+    const wrapper = el.closest('.flex.flex-wrap') || el;
+    wrapper.remove();
   });
 
-  const currentAvatar = state.profile?.avatar || '';
-  const initialChar = ((state.profile?.name || '').trim() || 'S').charAt(0).toUpperCase();
-  const fallbackHtml = `
-    <div data-avatar-placeholder="1" class="w-full h-full flex items-center justify-center text-2xl font-bold" style="color: var(--accent-text);">
-      ${escapeHtml(initialChar)}
-    </div>
-  `;
+  const slot = document.getElementById('profileAvatarInteractiveSlot');
+  if (!slot) return;
 
-  let trigger = profileView.querySelector('.profile-avatar-trigger');
+  let trigger = slot.querySelector('.profile-avatar-trigger');
   if (!trigger) {
-    const existingImg = profileView.querySelector('img[id*="avatar" i], img[id*="Avatar" i], img[alt*="بروفايل" i], img[alt*="صورة" i]');
-    const anchorTarget = existingImg || profileView.querySelector('#profileDisplayName')?.parentElement;
-    if (!anchorTarget) return;
-
     trigger = document.createElement('label');
     trigger.className = 'profile-avatar-trigger';
     trigger.setAttribute('title', 'تغيير صورة البروفايل');
     trigger.setAttribute('tabindex', '0');
 
-    const input = document.createElement('input');
-    input.type = 'file';
-    input.id = 'profileAvatarInput';
-    input.accept = 'image/*';
-    input.className = 'hidden';
-    input.addEventListener('change', handleProfileAvatarFileChange);
+    const img = document.createElement('img');
+    img.id = 'profileInteractiveAvatarImg';
+    img.alt = 'صورة البروفايل';
+    img.className = 'hidden';
+
+    const fallback = document.createElement('span');
+    fallback.id = 'profileInteractiveAvatarFallback';
+    fallback.className = 'text-2xl font-bold';
+    fallback.style.color = 'var(--accent-text)';
 
     const overlay = document.createElement('span');
     overlay.className = 'profile-avatar-overlay';
     overlay.innerHTML = getEditPencilSvg();
 
-    if (existingImg && existingImg.parentElement) {
-      existingImg.replaceWith(trigger);
-      trigger.appendChild(existingImg);
-    } else {
-      anchorTarget.prepend(trigger);
-    }
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.id = 'profileAvatarUpload';
+    input.accept = 'image/*';
+    input.className = 'hidden';
+    input.addEventListener('change', handleAvatarFileUpload);
 
+    trigger.appendChild(img);
+    trigger.appendChild(fallback);
     trigger.appendChild(overlay);
     trigger.appendChild(input);
 
@@ -2309,33 +2327,69 @@ function mountInteractiveProfileAvatar() {
       trigger.classList.add('is-touched');
       setTimeout(() => trigger.classList.remove('is-touched'), 900);
     }, { passive: true });
+
+    slot.innerHTML = '';
+    slot.appendChild(trigger);
   }
 
-  const imgEl = trigger.querySelector('img');
-  const placeholderEl = trigger.querySelector('[data-avatar-placeholder="1"]');
+  const avatarData = state.profile?.avatar || '';
+  const initialChar = ((state.profile?.name || '').trim() || 'م').charAt(0).toUpperCase();
+  const imgEl = trigger.querySelector('#profileInteractiveAvatarImg');
+  const fallbackEl = trigger.querySelector('#profileInteractiveAvatarFallback');
 
-  if (currentAvatar) {
+  if (avatarData) {
     if (imgEl) {
-      imgEl.src = currentAvatar;
+      imgEl.src = avatarData;
       imgEl.classList.remove('hidden');
-    } else {
-      const newImg = document.createElement('img');
-      newImg.id = 'profileAvatarImg';
-      newImg.alt = 'صورة البروفايل';
-      newImg.src = currentAvatar;
-      trigger.prepend(newImg);
     }
-    if (placeholderEl) placeholderEl.remove();
+    if (fallbackEl) fallbackEl.classList.add('hidden');
   } else {
-    if (imgEl) imgEl.classList.add('hidden');
-    if (!placeholderEl) {
-      trigger.insertAdjacentHTML('afterbegin', fallbackHtml);
-    } else {
-      placeholderEl.textContent = initialChar;
+    if (imgEl) {
+      imgEl.removeAttribute('src');
+      imgEl.classList.add('hidden');
+    }
+    if (fallbackEl) {
+      fallbackEl.textContent = initialChar;
+      fallbackEl.classList.remove('hidden');
     }
   }
+
+  syncAllUserAvatarsEverywhere();
 }
 
+/* =====================================================================
+   الصفحة الشخصية
+===================================================================== */
+function renderProfileSection() {
+  mountInteractiveProfileAvatar();
+
+  const nameEl = document.getElementById('profileDisplayName');
+  const accBadgeEl = document.getElementById('profileAccountTypeBadge');
+  const lessonsEl = document.getElementById('profileCompletedLessonsCount');
+  const quizzesEl = document.getElementById('profileCompletedQuizzesCount');
+  const mistakesEl = document.getElementById('profileMistakesCount');
+
+  if (nameEl) nameEl.textContent = (state.profile?.name || '').trim() || 'بطل ستيب';
+  if (accBadgeEl) {
+    accBadgeEl.textContent = currentUser ? (currentUser.email || 'حساب متصل') : 'وضع الزائر';
+  }
+  if (lessonsEl) lessonsEl.textContent = state.completedLessons.length;
+  if (quizzesEl) quizzesEl.textContent = state.completedQuizzes.length;
+  if (mistakesEl) {
+    mistakesEl.textContent =
+      (state.mistakes.grammar?.length || 0) +
+      (state.mistakes.reading?.length || 0) +
+      (state.mistakes.listening?.length || 0);
+  }
+
+  const pName = document.getElementById('profileNameInput');
+  const pDate = document.getElementById('profileExamDateInput');
+  const pPlan = document.getElementById('profilePlanSelect');
+
+  if (pName && document.activeElement !== pName) pName.value = state.profile.name || '';
+  if (pDate && document.activeElement !== pDate) pDate.value = state.profile.examDate || '';
+  if (pPlan && document.activeElement !== pPlan) pPlan.value = state.profile.plan || 'month';
+}
 /* =====================================================================
    الصفحة الشخصية
 ===================================================================== */
