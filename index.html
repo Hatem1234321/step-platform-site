@@ -237,11 +237,12 @@
     <!-- طبقة خلفية للجوال -->
     <div id="sidebarBackdrop" class="fixed inset-0 z-30 bg-black/50 hidden lg:hidden"></div>
 
-    <!-- الشريط الجانبي الثابت -->
+   <!-- الشريط الجانبي الثابت على اليمين -->
     <aside
       id="sidebar"
-      class="fixed lg:sticky top-0 right-0 z-40 h-screen w-64 shrink-0 surface-card flex flex-col justify-between translate-x-full lg:translate-x-0 transition-transform duration-300"
+      class="fixed top-0 right-0 z-40 h-screen w-64 shrink-0 surface-card flex flex-col justify-between translate-x-full lg:translate-x-0 transition-transform duration-300"
       style="transition-timing-function: var(--ease-calm);"
+    >
     >
       <div class="p-4">
         <div class="flex items-center justify-between px-2 py-3 mb-4 border-b" style="border-color: var(--border-color);">
@@ -307,7 +308,7 @@
     </aside>
 
     <!-- منطقة المحتوى الرئيسية -->
-    <main class="flex-1 min-w-0 p-4 sm:p-6 lg:p-8 max-w-6xl mx-auto w-full">
+    <main class="flex-1 min-w-0 lg:pr-64 p-4 sm:p-6 lg:p-8 max-w-6xl mx-auto w-full">
 
       <!-- شريط أعلى يسار في الشاشات الكبيرة لفتح الصفحة الشخصية -->
       <div class="hidden lg:flex items-center justify-between mb-6">
