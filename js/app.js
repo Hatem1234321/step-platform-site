@@ -1,3 +1,124 @@
+// ================= إعدادات Supabase والمصادقة =================
+const SUPABASE_URL = 'ضع_هنا_Project_URL';
+const SUPABASE_ANON_KEY = 'ضع_هنا_المفتاح_العام';
+
+window.sbClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+
+const LOCAL_PROGRESS_KEY = 'step_platform_local_progress';
+let currentUser = null;
+
+function getLocalProgress() {
+  try {
+    return JSON.parse(localStorage.getItem(LOCAL_PROGRESS_KEY) || '{}');
+  } catch {
+    return {};
+  }
+}
+
+function setLocalProgress(progressData) {
+  localStorage.setItem(LOCAL_PROGRESS_KEY, JSON.stringify(progressData));
+}
+
+async function saveProgressToCloud(progressData) {
+  setLocalProgress(progressData);
+
+  if (!currentUser) return;
+
+  const { error } = await window.sbClient
+    .from('user_progress')
+    .upsert(
+      {
+        user_id: currentUser.id,
+        data: progressData,
+        updated_at: new Date().toISOString()
+      },
+      { onConflict: 'user_id' }
+    );
+
+  if (error) {
+    console.error('خطأ أثناء حفظ التقدم في Supabase:', error.message);
+  }
+}
+
+async function loadCloudProgress(userId) {
+  const { data, error } = await window.sbClient
+    .from('user_progress')
+    .select('data')
+    .eq('user_id', userId)
+    .maybeSingle();
+
+  if (error) {
+    console.error('خطأ أثناء جلب التقدم من Supabase:', error.message);
+    return getLocalProgress();
+  }
+
+  return data?.data && Object.keys(data.data).length > 0
+    ? data.data
+    : getLocalProgress();
+}
+
+async function signInWithGoogle() {
+  const { error } = await window.sbClient.auth.signInWithOAuth({
+    provider: 'google',
+    options: {
+      redirectTo: window.location.href.split('#')[0].split('?')[0]
+    }
+  });
+
+  if (error) {
+    console.error('فشل تسجيل الدخول عبر Google:', error.message);
+  }
+}
+
+async function signOutUser() {
+  const { error } = await window.sbClient.auth.signOut();
+  if (error) {
+    console.error('فشل تسجيل الخروج:', error.message);
+  }
+}
+
+function updateAuthUI(user) {
+  const statusEl = document.getElementById('auth-status');
+  const loginBtn = document.getElementById('google-login-btn');
+  const logoutBtn = document.getElementById('logout-btn');
+
+  if (!statusEl || !loginBtn || !logoutBtn) return;
+
+  if (user) {
+    statusEl.textContent = user.email || 'حساب Google متصل';
+    loginBtn.style.display = 'none';
+    logoutBtn.style.display = 'inline-block';
+  } else {
+    statusEl.textContent = 'وضع الزائر (محلي)';
+    loginBtn.style.display = 'inline-block';
+    logoutBtn.style.display = 'none';
+  }
+}
+
+document.addEventListener('DOMContentLoaded', async () => {
+  document.getElementById('google-login-btn')?.addEventListener('click', signInWithGoogle);
+  document.getElementById('logout-btn')?.addEventListener('click', signOutUser);
+
+  const { data: { session } } = await window.sbClient.auth.getSession();
+  currentUser = session?.user || null;
+  updateAuthUI(currentUser);
+
+  if (currentUser) {
+    const cloudData = await loadCloudProgress(currentUser.id);
+    setLocalProgress(cloudData);
+  }
+
+  window.sbClient.auth.onAuthStateChange(async (_event, newSession) => {
+    currentUser = newSession?.user || null;
+    updateAuthUI(currentUser);
+
+    if (currentUser) {
+      const syncedData = await loadCloudProgress(currentUser.id);
+      setLocalProgress(syncedData);
+    }
+  });
+});
+// ===============================================================
 /* =====================================================================
    منطق المنصة والتخزين المحلي والاختبار المستقل وبنك الأخطاء
 ===================================================================== */
