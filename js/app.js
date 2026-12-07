@@ -15,7 +15,6 @@ let hasPendingCloudWrite = false;
 let guestEnteredSetup = false;
 let forceAuthGateScreen = false;
 let authMode = 'login'; // 'login' | 'signup'
-let avatarMenuOpen = false;
 
 if (window.supabase && typeof window.supabase.createClient === 'function') {
   sbClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
@@ -77,6 +76,7 @@ function sanitizeStateObject(rawState) {
     completedLessons: Array.isArray(parsed.completedLessons) ? parsed.completedLessons : [],
     completedQuizzes: Array.isArray(parsed.completedQuizzes) ? parsed.completedQuizzes : [],
     listenedLessons: Array.isArray(parsed.listenedLessons) ? parsed.listenedLessons : [],
+    completedHassaniModels: Array.isArray(parsed.completedHassaniModels) ? parsed.completedHassaniModels : [],
     mistakes: {
       grammar: Array.isArray(parsed.mistakes?.grammar) ? parsed.mistakes.grammar : [],
       reading: Array.isArray(parsed.mistakes?.reading) ? parsed.mistakes.reading : [],
@@ -238,6 +238,7 @@ async function applyCloudProgressToPlatform(user) {
           (state.profile && state.profile.avatar) ||
           state.completedLessons.length ||
           state.completedQuizzes.length ||
+          (state.completedHassaniModels?.length || 0) ||
           (state.mistakes.grammar?.length || 0) ||
           (state.mistakes.reading?.length || 0) ||
           (state.mistakes.listening?.length || 0)
@@ -397,7 +398,6 @@ async function signOutUser() {
   }
 
   forceAuthGateScreen = true;
-  avatarMenuOpen = false;
   currentUser = null;
   guestEnteredSetup = false;
   state = getDefaultState();
@@ -551,6 +551,7 @@ function getDefaultState() {
     completedLessons: [],
     completedQuizzes: [],
     listenedLessons: [],
+    completedHassaniModels: [],
     mistakes: {
       grammar: [],
       reading: [],
@@ -914,15 +915,15 @@ function setAccentColor(hex) {
 }
 
 /* =====================================================================
-   التنقل والقوائم (ترتيب نظيف: بنك الأخطاء فوق روابط تهمك + الصفحة الشخصية فوق الإعدادات + الحساني محفوظ)
+   التنقل والقوائم (نماذج الحساني + الاختبارات المحاكية + روابط تهمك + الإعدادات)
 ===================================================================== */
 const CLEAN_SIDEBAR_ORDER = [
   'dashboard',
   'plan',
   'hassani',
   'mocks',
-  'mistakes',
   'links',
+  'mistakes',
   'profile',
   'settings'
 ];
@@ -1081,11 +1082,6 @@ document.addEventListener('click', (e) => {
     e.preventDefault();
     navigateTo('dashboard');
   }
-
-  if (avatarMenuOpen && !e.target.closest('#profileAvatarInteractiveSlot')) {
-    avatarMenuOpen = false;
-    renderProfileAvatarMenuOnly();
-  }
 }, true);
 
 function syncScreens(options = {}) {
@@ -1132,7 +1128,7 @@ const MOCK_SECTION_ICON_SVG = `
 
 const HASSANI_SECTION_ICON_SVG = `
   <svg data-hassani-icon="1" class="w-4 h-4 shrink-0" style="color: var(--text-secondary);" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">
-    <path stroke-linecap="round" stroke-linejoin="round" d="M12 6.253v13m0-13C10.832 5.477 9.246 5 7.5 5S4.168 5.477 3 6.253v13C4.168 18.477 5.754 18 7.5 18s3.332.477 4.5 1.253m0-13C13.168 5.477 14.754 5 16.5 5c1.747 0 3.332.477 4.5 1.253v13C19.832 18.477 18.247 18 16.5 18c-1.746 0-3.332.477-4.5 1.253" />
+    <path stroke-linecap="round" stroke-linejoin="round" d="M19 11H5m14 0a2 2 0 012 2v6a2 2 0 01-2 2H5a2 2 0 01-2-2v-6a2 2 0 012-2m14 0V9a2 2 0 00-2-2M5 11V9a2 2 0 012-2m0 0V5a2 2 0 012-2h6a2 2 0 012 2v2M7 7h10" />
   </svg>
 `;
 
@@ -1144,27 +1140,6 @@ function getViewsParentContainer() {
 function ensureExtraViewsExist() {
   const parent = getViewsParentContainer();
   if (!parent) return;
-
-  if (!document.getElementById('view-hassani')) {
-    const hassaniSection = document.createElement('section');
-    hassaniSection.id = 'view-hassani';
-    hassaniSection.className = 'hidden space-y-6';
-    hassaniSection.innerHTML = `
-      <div class="surface-card rounded-2xl p-6 space-y-2">
-        <div class="flex items-center gap-3">
-          <div class="subtle-box p-2.5 rounded-xl shrink-0">
-            ${HASSANI_SECTION_ICON_SVG}
-          </div>
-          <div>
-            <h2 class="text-xl font-bold">الحساني</h2>
-            <p class="text-xs sm:text-sm" style="color: var(--text-muted);">قسم الحساني المخصص للمراجعة والملخصات.</p>
-          </div>
-        </div>
-      </div>
-      <div id="hassaniContentContainer" class="space-y-4"></div>
-    `;
-    parent.appendChild(hassaniSection);
-  }
 
   if (!document.getElementById('view-mocks')) {
     const mocksSection = document.createElement('section');
@@ -1233,9 +1208,10 @@ function ensureExtraNavButtonsExist() {
 
   let hassaniBtn = document.querySelector('.nav-btn[data-nav="hassani"]');
   if (!hassaniBtn) {
-    hassaniBtn = Array.from(document.querySelectorAll('.nav-btn')).find(btn =>
-      (btn.textContent || '').includes('الحساني')
-    );
+    hassaniBtn = Array.from(document.querySelectorAll('.nav-btn')).find(btn => {
+      const txt = (btn.textContent || '').trim();
+      return txt.includes('نماذج الحساني') || txt === 'الحساني';
+    });
     if (hassaniBtn && !hassaniBtn.dataset.nav) {
       hassaniBtn.dataset.nav = 'hassani';
     }
@@ -1247,11 +1223,19 @@ function ensureExtraNavButtonsExist() {
     hassaniBtn.className = baseBtnClass;
     hassaniBtn.innerHTML = `
       ${HASSANI_SECTION_ICON_SVG}
-      <span>الحساني</span>
+      <span>نماذج الحساني</span>
     `;
     navContainer.appendChild(hassaniBtn);
-  } else if (hassaniBtn && !hassaniBtn.querySelector('svg')) {
-    hassaniBtn.insertAdjacentHTML('afterbegin', HASSANI_SECTION_ICON_SVG);
+  } else if (hassaniBtn) {
+    const labelSpan = hassaniBtn.querySelector('span');
+    if (labelSpan) {
+      labelSpan.textContent = 'نماذج الحساني';
+    } else {
+      hassaniBtn.innerHTML = `${HASSANI_SECTION_ICON_SVG}<span>نماذج الحساني</span>`;
+    }
+    if (!hassaniBtn.querySelector('svg')) {
+      hassaniBtn.insertAdjacentHTML('afterbegin', HASSANI_SECTION_ICON_SVG);
+    }
   }
 
   let mocksBtn = document.querySelector('.nav-btn[data-nav="mocks"]');
@@ -1314,35 +1298,7 @@ function ensureExtraNavButtonsExist() {
   orderSidebarCleanly(navContainer);
 }
 
-function renderHassaniSection() {
-  ensureExtraViewsExist();
-  const container = document.getElementById('hassaniContentContainer');
-  if (!container) return;
-
-  const customItems = typeof HASSANI_ITEMS !== 'undefined' && Array.isArray(HASSANI_ITEMS)
-    ? HASSANI_ITEMS
-    : null;
-
-  if (customItems && customItems.length) {
-    container.innerHTML = customItems.map(item => `
-      <div class="surface-card rounded-2xl p-5 space-y-2">
-        <div class="font-bold text-base">${escapeHtml(item.title || '')}</div>
-        <p class="text-xs sm:text-sm leading-relaxed" style="color: var(--text-secondary);">${escapeHtml(item.description || item.content || '')}</p>
-      </div>
-    `).join('');
-  } else if (!container.innerHTML.trim()) {
-    container.innerHTML = `
-      <div class="surface-card rounded-2xl p-5 space-y-2">
-        <div class="font-bold text-base">محتوى الحساني</div>
-        <p class="text-xs sm:text-sm leading-relaxed" style="color: var(--text-secondary);">قسم الحساني جاهز ومفعل ضمن التنقل الجانبي.</p>
-      </div>
-    `;
-  }
-  applySectionFade();
-}
-
 function navigateTo(view) {
-  avatarMenuOpen = false;
   ensureExtraViewsExist();
   ensureExtraNavButtonsExist();
   bindTopTitleToDashboard();
@@ -1376,7 +1332,9 @@ function navigateTo(view) {
   else if (view === 'links') renderLinksSection();
   else if (view === 'profile') renderProfileSection();
   else if (view === 'settings') renderSettingsUI();
-  else if (view === 'hassani') renderHassaniSection();
+  else if (view === 'hassani' && typeof window.renderHassaniModelsSection === 'function') {
+    window.renderHassaniModelsSection();
+  }
 
   syncAllUserAvatarsEverywhere();
   applySectionFade();
@@ -2301,6 +2259,532 @@ function toggleLessonComplete(lessonId) {
 }
 
 /* =====================================================================
+   قسم "نماذج الحساني" (القرامر، الريدنق، الاستماع + البحث + الكويز + الإنجاز)
+===================================================================== */
+(function () {
+  const HASSANI_STORAGE_KEY = 'step_hassani_completed_v1';
+
+  const HASSANI_SECTIONS = [
+    { key: 'grammar', label: 'القرامر', prefix: 'قرامر الحساني' },
+    { key: 'reading', label: 'الريدنق', prefix: 'ريدنق الحساني' },
+    { key: 'listening', label: 'الاستماع', prefix: 'استماع الحساني' }
+  ];
+
+  const HASSANI_MODELS = (() => {
+    const data = { grammar: [], reading: [], listening: [] };
+    HASSANI_SECTIONS.forEach(sec => {
+      for (let i = 1; i <= 30; i++) {
+        const num = String(i).padStart(2, '0');
+        const qId = `hq-${sec.key}-${i}`;
+        let sampleQuestion = null;
+
+        if (sec.key === 'grammar') {
+          const isEven = i % 2 === 0;
+          sampleQuestion = {
+            id: qId,
+            prompt: isEven
+              ? `Hassani Grammar Model #${num}: They ______ their homework before 8 PM yesterday.`
+              : `Hassani Grammar Model #${num}: She usually ______ coffee in the morning.`,
+            options: isEven
+              ? ['had finished', 'finish', 'finishes', 'is finishing']
+              : ['drink', 'drinks', 'is drinking', 'has drank'],
+            correctIndex: isEven ? 0 : 1,
+            explanation: isEven
+              ? `نموذج ${num} (قرامر): حدث وقع قبل وقت محدد في الماضي يفضّل فيه الماضي التام (had + V3).`
+              : `نموذج ${num} (قرامر): وجود usually مع فاعل مفرد (She) يتطلب مضارعاً بسيطاً بإضافة s.`
+          };
+        } else if (sec.key === 'reading') {
+          sampleQuestion = {
+            id: qId,
+            prompt: `Hassani Reading Model #${num}: Which strategy helps locate a specific date fastest in a passage?`,
+            options: [
+              'Scanning for numbers and capital letters',
+              'Translating every word into Arabic first',
+              'Reading the last sentence only',
+              'Guessing without reading the question'
+            ],
+            correctIndex: 0,
+            explanation: `نموذج ${num} (ريدنق): المسح السريع (Scanning) للبحث عن الأرقام والتواريخ يوفر الوقت في قطع ستيب.`
+          };
+        } else {
+          sampleQuestion = {
+            id: qId,
+            prompt: `Hassani Listening Model #${num}: Which pair of numbers is commonly confused in short audio clips?`,
+            options: [
+              'Fifteen (15) and fifty (50)',
+              'One (1) and ten (10)',
+              'Two (2) and twenty (20)',
+              'Both A and C are common traps'
+            ],
+            correctIndex: 3,
+            explanation: `نموذج ${num} (استماع): التشابه في النبر بين الأرقام (مثل 15 و50 أو 2 و20) من أبرز فخاخ الاستماع.`
+          };
+        }
+
+        data[sec.key].push({
+          id: `hassani-${sec.key}-${i}`,
+          number: i,
+          section: sec.key,
+          sectionLabel: sec.label,
+          title: `${sec.prefix} — نموذج ${num}`,
+          summary: `نموذج تجريبي رقم ${num} لقسم ${sec.label} ضمن سلسلة نماذج الحساني (بدون أسئلة).`,
+          notes: `محتوى تجريبي قابل للفتح خاص بالنموذج رقم ${num} في قسم ${sec.label}. يمكنك تحديده كمكتمل أو بدء كويز القسم.`,
+          questions: [sampleQuestion]
+        });
+      }
+    });
+    return data;
+  })();
+
+  let activeHassaniTab = 'grammar';
+  let hassaniSearchQuery = '';
+  let hassaniSearchAllSections = false;
+  let expandedHassaniId = null;
+
+  function getCompletedHassaniIds() {
+    try {
+      if (typeof state !== 'undefined' && Array.isArray(state.completedHassaniModels)) {
+        return state.completedHassaniModels;
+      }
+      const saved = JSON.parse(localStorage.getItem(HASSANI_STORAGE_KEY) || '[]');
+      return Array.isArray(saved) ? saved : [];
+    } catch {
+      return [];
+    }
+  }
+
+  function setCompletedHassaniIds(ids) {
+    const unique = Array.from(new Set(ids));
+    if (typeof state !== 'undefined') {
+      state.completedHassaniModels = unique;
+      if (typeof saveState === 'function') saveState();
+    }
+    try {
+      localStorage.setItem(HASSANI_STORAGE_KEY, JSON.stringify(unique));
+    } catch {}
+  }
+
+  function isHassaniCompleted(modelId) {
+    return getCompletedHassaniIds().includes(modelId);
+  }
+
+  function getUnitLikeCompletedStyle(isCompleted) {
+    if (!isCompleted) {
+      return {
+        cardStyle: '',
+        badgeHtml: '',
+        titleClass: '',
+        completeBtnStyle: ''
+      };
+    }
+
+    if (typeof getCompletedLessonVisuals === 'function') {
+      return getCompletedLessonVisuals(true);
+    }
+
+    const isDark = typeof isDarkThemeActive === 'function'
+      ? isDarkThemeActive()
+      : document.documentElement.classList.contains('dark');
+
+    return {
+      cardStyle: isDark
+        ? 'border: 1px solid rgba(52, 211, 153, 0.30); background: linear-gradient(125deg, rgba(16, 185, 129, 0.09) 0%, rgba(15, 23, 42, 0.85) 70%);'
+        : 'border: 1px solid rgba(5, 150, 105, 0.26); background: linear-gradient(125deg, rgba(16, 185, 129, 0.06) 0%, rgba(240, 253, 250, 0.96) 72%);',
+      badgeHtml: isDark
+        ? '<span class="text-[11px] font-semibold px-2.5 py-0.5 rounded-full border border-emerald-400/35 bg-emerald-500/15 text-emerald-300 inline-flex items-center gap-1"><span>✓</span><span>منجز</span></span>'
+        : '<span class="text-[11px] font-semibold px-2.5 py-0.5 rounded-full border border-emerald-600/25 bg-emerald-50 text-emerald-800 inline-flex items-center gap-1"><span>✓</span><span>منجز</span></span>',
+      titleClass: isDark ? 'text-emerald-200' : 'text-emerald-900',
+      completeBtnStyle: isDark
+        ? 'background-color: rgba(148, 163, 184, 0.12); color: #a7f3d0; border: 1px solid rgba(52, 211, 153, 0.28);'
+        : 'background-color: rgba(15, 23, 42, 0.04); color: #065f46; border: 1px solid rgba(5, 150, 105, 0.24);'
+    };
+  }
+
+  function ensureHassaniSectionStructure() {
+    const parent = typeof getViewsParentContainer === 'function'
+      ? getViewsParentContainer()
+      : document.getElementById('view-dashboard')?.parentElement;
+    if (!parent) return;
+
+    let sectionEl = document.getElementById('view-hassani');
+    if (!sectionEl) {
+      sectionEl = document.createElement('section');
+      sectionEl.id = 'view-hassani';
+      sectionEl.className = 'hidden space-y-6';
+      parent.appendChild(sectionEl);
+    }
+
+    if (!sectionEl.querySelector('#hassaniModelsList')) {
+      sectionEl.innerHTML = `
+        <div class="surface-card rounded-2xl p-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+          <div class="flex items-start gap-3.5">
+            <div class="subtle-box p-2.5 rounded-xl shrink-0">
+              ${HASSANI_SECTION_ICON_SVG}
+            </div>
+            <div class="space-y-1">
+              <h2 class="text-xl font-bold">نماذج الحساني</h2>
+              <p class="text-xs sm:text-sm" style="color: var(--text-muted);">
+                30 نموذجاً تجريبياً قابلاً للفتح في كل قسم (القرامر، الريدنق، الاستماع) مع إمكانية بدء كويز القسم وتحديد الإنجاز.
+              </p>
+            </div>
+          </div>
+          <div class="flex flex-wrap items-center gap-2 self-start sm:self-center">
+            <span id="hassaniResultsCounter" class="accent-badge text-xs font-bold px-3 py-1 rounded-full">
+              30 نموذج
+            </span>
+            <button
+              type="button"
+              id="hassaniStartSectionQuizBtn"
+              class="accent-btn px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold cursor-pointer transition"
+            >
+              بدء على شكل كويز
+            </button>
+          </div>
+        </div>
+
+        <div class="surface-card rounded-2xl p-4 sm:p-5 space-y-4">
+          <div class="grid grid-cols-3 gap-2.5" id="hassaniTabsRow">
+            <button type="button" data-hassani-tab="grammar" class="hassani-tab-btn py-2.5 px-3 rounded-xl text-xs sm:text-sm font-semibold cursor-pointer transition text-center">
+              القرامر (30)
+            </button>
+            <button type="button" data-hassani-tab="reading" class="hassani-tab-btn py-2.5 px-3 rounded-xl text-xs sm:text-sm font-semibold cursor-pointer transition text-center">
+              الريدنق (30)
+            </button>
+            <button type="button" data-hassani-tab="listening" class="hassani-tab-btn py-2.5 px-3 rounded-xl text-xs sm:text-sm font-semibold cursor-pointer transition text-center">
+              الاستماع (30)
+            </button>
+          </div>
+
+          <div class="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
+            <div class="relative flex-1">
+              <input
+                type="search"
+                id="hassaniSearchInput"
+                placeholder="ابحث برقم النموذج أو العنوان (مثال: 05 أو قرامر أو نموذج 12)..."
+                class="w-full subtle-box rounded-xl px-4 py-2.5 text-xs sm:text-sm outline-none"
+              />
+            </div>
+
+            <button
+              type="button"
+              id="hassaniScopeBtn"
+              class="subtle-box px-3.5 py-2.5 rounded-xl text-xs font-semibold cursor-pointer shrink-0 transition"
+            >
+              القسم الحالي
+            </button>
+
+            <button
+              type="button"
+              id="hassaniClearSearchBtn"
+              class="elevated-box px-3.5 py-2.5 rounded-xl text-xs font-semibold cursor-pointer shrink-0 transition hidden"
+            >
+              مسح البحث
+            </button>
+          </div>
+        </div>
+
+        <div id="hassaniModelsList" class="space-y-3"></div>
+      `;
+
+      sectionEl.querySelectorAll('.hassani-tab-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          activeHassaniTab = btn.dataset.hassaniTab;
+          expandedHassaniId = null;
+          renderHassaniModelsSection();
+        });
+      });
+
+      const startQuizBtn = sectionEl.querySelector('#hassaniStartSectionQuizBtn');
+      if (startQuizBtn) {
+        startQuizBtn.addEventListener('click', () => {
+          startHassaniSectionQuiz();
+        });
+      }
+
+      const searchInput = sectionEl.querySelector('#hassaniSearchInput');
+      const scopeBtn = sectionEl.querySelector('#hassaniScopeBtn');
+      const clearBtn = sectionEl.querySelector('#hassaniClearSearchBtn');
+
+      if (searchInput) {
+        searchInput.addEventListener('input', (e) => {
+          hassaniSearchQuery = (e.target.value || '').trim();
+          if (clearBtn) {
+            clearBtn.classList.toggle('hidden', !hassaniSearchQuery);
+          }
+          renderHassaniModelsSection();
+        });
+      }
+
+      if (scopeBtn) {
+        scopeBtn.addEventListener('click', () => {
+          hassaniSearchAllSections = !hassaniSearchAllSections;
+          scopeBtn.textContent = hassaniSearchAllSections ? 'بحث في كل الأقسام' : 'القسم الحالي';
+          renderHassaniModelsSection();
+        });
+      }
+
+      if (clearBtn) {
+        clearBtn.addEventListener('click', () => {
+          hassaniSearchQuery = '';
+          if (searchInput) {
+            searchInput.value = '';
+            searchInput.focus();
+          }
+          clearBtn.classList.add('hidden');
+          renderHassaniModelsSection();
+        });
+      }
+    }
+  }
+
+  function getFilteredHassaniModels() {
+    const sourceList = hassaniSearchAllSections
+      ? [
+          ...HASSANI_MODELS.grammar,
+          ...HASSANI_MODELS.reading,
+          ...HASSANI_MODELS.listening
+        ]
+      : (HASSANI_MODELS[activeHassaniTab] || []);
+
+    const q = hassaniSearchQuery.toLowerCase();
+    if (!q) return sourceList;
+
+    const numericMatch = q.match(/^\d+$/);
+    const parsedNum = numericMatch ? parseInt(q, 10) : null;
+
+    return sourceList.filter(item => {
+      const haystack = `${item.title} ${item.summary} ${item.notes} ${item.sectionLabel} ${item.number}`.toLowerCase();
+      if (haystack.includes(q)) return true;
+      if (parsedNum !== null && item.number === parsedNum) return true;
+      return false;
+    });
+  }
+
+  function startHassaniSectionQuiz() {
+    const models = getFilteredHassaniModels();
+    const questions = models.flatMap(m => Array.isArray(m.questions) ? m.questions : []);
+
+    if (!questions.length) {
+      if (typeof showToast === 'function') showToast('لا توجد أسئلة متاحة لكويز هذا القسم حالياً.');
+      return;
+    }
+
+    const secMeta = HASSANI_SECTIONS.find(s => s.key === activeHassaniTab) || HASSANI_SECTIONS[0];
+    const quizTitle = hassaniSearchAllSections
+      ? 'كويز نماذج الحساني — جميع الأقسام'
+      : `كويز نماذج الحساني — ${secMeta.label}`;
+
+    if (typeof startRunner === 'function') {
+      startRunner({
+        mode: 'hassani_quiz',
+        section: activeHassaniTab,
+        sectionLabel: hassaniSearchAllSections ? 'نماذج الحساني' : `نماذج الحساني • ${secMeta.label}`,
+        title: quizTitle,
+        lessonId: null,
+        questions
+      });
+    } else if (typeof showToast === 'function') {
+      showToast('نافذة الاختبار غير متاحة في هذه الصفحة.');
+    }
+  }
+
+  function toggleHassaniModelComplete(modelId) {
+    const current = getCompletedHassaniIds();
+    const idx = current.indexOf(modelId);
+    let nowCompleted = false;
+
+    if (idx === -1) {
+      current.push(modelId);
+      nowCompleted = true;
+    } else {
+      current.splice(idx, 1);
+      nowCompleted = false;
+    }
+
+    setCompletedHassaniIds(current);
+    renderHassaniModelsSection();
+
+    if (typeof showToast === 'function') {
+      showToast(nowCompleted ? 'تم تحديد النموذج كمكتمل.' : 'تم إلغاء تحديد الإتمام.');
+    }
+  }
+
+  function toggleHassaniModel(modelId) {
+    expandedHassaniId = expandedHassaniId === modelId ? null : modelId;
+
+    document.querySelectorAll('[data-hassani-card]').forEach(card => {
+      const id = card.getAttribute('data-hassani-card');
+      const isOpen = id === expandedHassaniId;
+      const trigger = card.querySelector('[data-hassani-trigger]');
+      const body = card.querySelector('[data-hassani-body]');
+      const arrow = card.querySelector('[data-hassani-arrow]');
+
+      if (trigger) trigger.setAttribute('aria-expanded', String(isOpen));
+      if (body) body.classList.toggle('hidden', !isOpen);
+      if (arrow) arrow.style.transform = isOpen ? 'rotate(180deg)' : 'rotate(0deg)';
+    });
+  }
+
+  function renderHassaniModelsSection() {
+    ensureHassaniSectionStructure();
+    if (typeof ensureExtraNavButtonsExist === 'function') ensureExtraNavButtonsExist();
+
+    document.querySelectorAll('.hassani-tab-btn').forEach(btn => {
+      const isActive = btn.dataset.hassaniTab === activeHassaniTab;
+      btn.className = `hassani-tab-btn py-2.5 px-3 rounded-xl text-xs sm:text-sm font-semibold cursor-pointer transition text-center ${isActive ? 'accent-btn' : 'subtle-box'}`;
+    });
+
+    const listEl = document.getElementById('hassaniModelsList');
+    const counterEl = document.getElementById('hassaniResultsCounter');
+    const startQuizBtn = document.getElementById('hassaniStartSectionQuizBtn');
+    if (!listEl) return;
+
+    const filtered = getFilteredHassaniModels();
+    const sectionCompletedCount = filtered.filter(item => isHassaniCompleted(item.id)).length;
+
+    if (counterEl) {
+      counterEl.textContent = hassaniSearchQuery
+        ? `${filtered.length} نتيجة • ${sectionCompletedCount} مكتمل`
+        : `${filtered.length} نموذج • ${sectionCompletedCount} مكتمل`;
+    }
+
+    if (startQuizBtn) {
+      startQuizBtn.disabled = filtered.length === 0;
+    }
+
+    if (!filtered.length) {
+      listEl.innerHTML = `
+        <div class="surface-card rounded-2xl p-8 text-center space-y-1.5">
+          <div class="text-base font-bold">لا توجد نماذج مطابقة لبحثك</div>
+          <p class="text-xs" style="color: var(--text-muted);">جرّب كلمة أو رقم آخر، أو بدّل نطاق البحث.</p>
+        </div>
+      `;
+      if (typeof applySectionFade === 'function') applySectionFade();
+      return;
+    }
+
+    const idleBtnStyle = typeof getUncompletedActionBtnStyle === 'function'
+      ? getUncompletedActionBtnStyle()
+      : '';
+
+    listEl.innerHTML = filtered.map(item => {
+      const isOpen = expandedHassaniId === item.id;
+      const isCompleted = isHassaniCompleted(item.id);
+      const numLabel = String(item.number).padStart(2, '0');
+      const vis = getUnitLikeCompletedStyle(isCompleted);
+      const btnStyle = isCompleted ? vis.completeBtnStyle : idleBtnStyle;
+
+      return `
+        <div data-hassani-card="${item.id}" data-completed-lesson="${isCompleted ? '1' : '0'}" style="${vis.cardStyle}" class="surface-card rounded-2xl overflow-hidden transition">
+          <button
+            type="button"
+            data-hassani-trigger
+            aria-expanded="${isOpen}"
+            class="w-full p-4 sm:p-5 flex items-center justify-between gap-3 text-right cursor-pointer hover:opacity-95 transition"
+          >
+            <div class="flex items-center gap-3 min-w-0">
+              <span class="accent-badge text-xs font-bold px-2.5 py-1 rounded-lg shrink-0">#${numLabel}</span>
+              <div class="min-w-0 space-y-0.5">
+                <div class="flex flex-wrap items-center gap-2">
+                  <span class="font-bold text-sm sm:text-base ${vis.titleClass}">${escapeHtml(item.title)}</span>
+                  ${vis.badgeHtml}
+                  ${hassaniSearchAllSections ? `<span class="text-[11px] px-2 py-0.5 rounded-full subtle-box">${escapeHtml(item.sectionLabel)}</span>` : ''}
+                </div>
+                <div class="text-xs truncate" style="color: var(--text-muted);">${escapeHtml(item.summary)}</div>
+              </div>
+            </div>
+
+            <svg data-hassani-arrow class="w-5 h-5 shrink-0 transition-transform duration-200" style="color: ${isCompleted ? '#34d399' : 'var(--text-secondary)'}; transform: rotate(${isOpen ? '180deg' : '0deg'});" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7" />
+            </svg>
+          </button>
+
+          <div data-hassani-body class="${isOpen ? '' : 'hidden'} px-4 sm:px-5 pb-5 pt-2 border-t space-y-4" style="border-color: var(--border-color);">
+            <div class="subtle-box rounded-xl p-4 space-y-2">
+              <div class="text-xs font-bold" style="color: var(--accent-text);">
+                ${escapeHtml(item.sectionLabel)} • نموذج تجريبي (${numLabel} / 30)
+              </div>
+              <p class="text-xs sm:text-sm leading-relaxed" style="color: var(--text-secondary);">
+                ${escapeHtml(item.notes)}
+              </p>
+            </div>
+
+            <div class="flex items-center justify-end">
+              <button
+                type="button"
+                data-hassani-complete-btn="${item.id}"
+                style="${btnStyle}"
+                class="text-xs sm:text-sm px-4 py-2 rounded-xl font-semibold cursor-pointer transition"
+              >
+                ${isCompleted ? 'مكتمل ✓' : 'تحديد كمكتمل'}
+              </button>
+            </div>
+          </div>
+        </div>
+      `;
+    }).join('');
+
+    listEl.querySelectorAll('[data-hassani-trigger]').forEach(btn => {
+      btn.addEventListener('click', (e) => {
+        e.preventDefault();
+        const card = btn.closest('[data-hassani-card]');
+        if (card) {
+          toggleHassaniModel(card.getAttribute('data-hassani-card'));
+        }
+      });
+    });
+
+    listEl.querySelectorAll('[data-hassani-complete-btn]').forEach(btn => {
+      btn.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        const modelId = btn.getAttribute('data-hassani-complete-btn');
+        if (modelId) {
+          toggleHassaniModelComplete(modelId);
+        }
+      });
+    });
+
+    if (typeof applySectionFade === 'function') applySectionFade();
+  }
+
+  window.renderHassaniModelsSection = renderHassaniModelsSection;
+})();
+
+function commitLessonCompleteToggle(lessonId) {
+  const idx = state.completedLessons.indexOf(lessonId);
+  if (idx === -1) {
+    state.completedLessons.push(lessonId);
+    showToast('تم تحديد الدرس كمكتمل وحفظه على حسابك.');
+  } else {
+    state.completedLessons.splice(idx, 1);
+    showToast('تم إلغاء تحديد الإتمام.');
+  }
+  saveState();
+  renderPlanSection();
+  renderDashboard();
+}
+
+function toggleLessonComplete(lessonId) {
+  const alreadyDone = state.completedLessons.includes(lessonId);
+  if (alreadyDone) {
+    commitLessonCompleteToggle(lessonId);
+    return;
+  }
+
+  const lesson = findLessonById(lessonId);
+  const hasQuiz = Boolean(lesson && Array.isArray(lesson.questions) && lesson.questions.length > 0);
+  const quizSolved = state.completedQuizzes.includes(lessonId);
+
+  if (hasQuiz && !quizSolved) {
+    openUnfinishedQuizModal(lessonId);
+    return;
+  }
+
+  commitLessonCompleteToggle(lessonId);
+}
+
+/* =====================================================================
    قسم اختبارات محاكية
 ===================================================================== */
 function renderMocksSection() {
@@ -2401,98 +2885,64 @@ function renderLinksSection() {
 }
 
 /* =====================================================================
-   تغيير أو حذف صورة الحساب (قائمة عند الضغط + حفظ على الحساب)
+   أزرار مباشرة تحت صورة الملف الشخصي لتغيير الصورة أو حذفها + حفظ سحابي
 ===================================================================== */
-function getEditPencilSvg() {
-  return `
-    <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">
-      <path stroke-linecap="round" stroke-linejoin="round" d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z" />
-    </svg>
-  `;
+const AVATAR_STORE_KEY = 'step_user_avatar_direct_v1';
+
+function readDirectAvatar() {
+  if (typeof state !== 'undefined' && state && state.profile && typeof state.profile.avatar === 'string' && state.profile.avatar) {
+    return state.profile.avatar;
+  }
+  try {
+    return localStorage.getItem(AVATAR_STORE_KEY) || '';
+  } catch {
+    return '';
+  }
 }
 
-function injectProfileAvatarStyles() {
-  if (document.getElementById('profileAvatarHoverStyles')) return;
-  const style = document.createElement('style');
-  style.id = 'profileAvatarHoverStyles';
-  style.textContent = `
-    .profile-avatar-trigger {
-      position: relative;
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      width: 96px;
-      height: 96px;
-      border-radius: 9999px;
-      overflow: hidden;
-      cursor: pointer;
-      border: 2px solid var(--accent-border, rgba(148, 163, 184, 0.35));
-      background: var(--subtle-bg, rgba(15, 23, 42, 0.7));
-      transition: border-color 0.2s ease, transform 0.15s ease;
-      -webkit-tap-highlight-color: transparent;
+function writeDirectAvatar(dataUrl) {
+  if (typeof state !== 'undefined') {
+    state.profile = {
+      ...(state.profile || {}),
+      avatar: dataUrl || ''
+    };
+  }
+  try {
+    if (dataUrl) {
+      localStorage.setItem(AVATAR_STORE_KEY, dataUrl);
+    } else {
+      localStorage.removeItem(AVATAR_STORE_KEY);
     }
-    .profile-avatar-trigger:active {
-      transform: scale(0.97);
-    }
-    .profile-avatar-trigger img {
-      width: 100%;
-      height: 100%;
-      object-fit: cover;
-      display: block;
-      transition: opacity 0.2s ease;
-    }
-    .profile-avatar-overlay {
-      position: absolute;
-      inset: 0;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      background: rgba(8, 13, 23, 0.50);
-      color: #ffffff;
-      opacity: 0;
-      pointer-events: none;
-      transition: opacity 0.2s ease;
-    }
-    .profile-avatar-trigger:hover img,
-    .profile-avatar-trigger:focus-visible img,
-    .profile-avatar-trigger.is-touched img {
-      opacity: 0.45;
-    }
-    .profile-avatar-trigger:hover .profile-avatar-overlay,
-    .profile-avatar-trigger:focus-visible .profile-avatar-overlay,
-    .profile-avatar-trigger.is-touched .profile-avatar-overlay {
-      opacity: 1;
-    }
-    @media (hover: none) {
-      .profile-avatar-overlay {
-        opacity: 0.85;
-        background: rgba(8, 13, 23, 0.28);
-      }
-      .profile-avatar-trigger img {
-        opacity: 0.78;
-      }
-    }
-  `;
-  document.head.appendChild(style);
+  } catch {}
+  if (typeof saveState === 'function') {
+    saveState();
+  }
 }
 
 function syncAllUserAvatarsEverywhere() {
-  const avatarData = state.profile?.avatar || '';
-  const initialChar = ((state.profile?.name || '').trim() || 'م').charAt(0).toUpperCase();
+  const avatarData = readDirectAvatar();
+  const initialChar = (
+    (typeof state !== 'undefined' && state && state.profile && state.profile.name) ||
+    document.getElementById('profileDisplayName')?.textContent ||
+    'م'
+  ).trim().charAt(0).toUpperCase() || 'م';
 
   document.querySelectorAll('[data-user-avatar-img]').forEach(img => {
     if (avatarData) {
       img.src = avatarData;
       img.classList.remove('hidden');
+      img.style.display = 'block';
     } else {
       img.removeAttribute('src');
       img.classList.add('hidden');
+      img.style.display = 'none';
     }
   });
 
   document.querySelectorAll('[data-user-avatar-fallback]').forEach(el => {
     el.textContent = initialChar;
     el.classList.toggle('hidden', Boolean(avatarData));
+    el.style.display = avatarData ? 'none' : 'flex';
   });
 
   document.querySelectorAll('[data-topbar-user-name]').forEach(el => {
@@ -2501,115 +2951,58 @@ function syncAllUserAvatarsEverywhere() {
       el.textContent = cleanName;
     }
   });
-}
 
-function toggleAvatarActionMenu(e) {
-  if (e) {
-    e.preventDefault();
-    e.stopPropagation();
-  }
-  avatarMenuOpen = !avatarMenuOpen;
-  renderProfileAvatarMenuOnly();
-}
-
-function triggerChangeAvatarPicker() {
-  avatarMenuOpen = false;
-  renderProfileAvatarMenuOnly();
-  const input = document.getElementById('profileAvatarUpload');
-  if (input) {
-    input.click();
-  }
-}
-
-function deleteProfileAvatar() {
-  avatarMenuOpen = false;
-  state.profile = {
-    ...(state.profile || {}),
-    avatar: ''
-  };
-  saveState();
-  renderProfileSection();
-  showToast('تم حذف صورة الحساب.');
-}
-
-function renderProfileAvatarMenuOnly() {
-  const menu = document.getElementById('profileAvatarActionMenu');
-  if (!menu) return;
-  const dark = isDarkThemeActive();
-  menu.style.backgroundColor = dark ? '#111827' : '#ffffff';
-  menu.style.color = dark ? '#f8fafc' : '#0f172a';
-  menu.style.borderColor = dark ? 'rgba(148, 163, 184, 0.28)' : 'rgba(15, 23, 42, 0.16)';
-  menu.classList.toggle('hidden', !avatarMenuOpen);
-
-  const delBtn = menu.querySelector('[data-delete-avatar-btn]');
+  const delBtn = document.getElementById('directDeleteAvatarBtn');
   if (delBtn) {
-    delBtn.classList.toggle('hidden', !Boolean(state.profile?.avatar));
+    delBtn.classList.toggle('hidden', !avatarData);
+    delBtn.style.display = avatarData ? 'inline-flex' : 'none';
   }
 }
 
-function handleAvatarFileUpload(event) {
-  const file = event?.target?.files?.[0];
-  if (!file) return;
+function ensureDirectAvatarInput() {
+  let input = document.getElementById('directAvatarFileInput');
+  if (!input) {
+    input = document.createElement('input');
+    input.type = 'file';
+    input.id = 'directAvatarFileInput';
+    input.accept = 'image/*';
+    input.style.display = 'none';
 
-  if (!file.type.startsWith('image/')) {
-    showToast('اختر ملف صورة صالح (JPG أو PNG أو WebP).');
-    event.target.value = '';
-    return;
+    input.addEventListener('change', (e) => {
+      const file = e.target.files && e.target.files[0];
+      if (!file) return;
+
+      if (!file.type || !file.type.startsWith('image/')) {
+        showToast('اختر ملف صورة صالح.');
+        e.target.value = '';
+        return;
+      }
+
+      const maxBytes = 3 * 1024 * 1024;
+      if (file.size > maxBytes) {
+        showToast('حجم الصورة كبير؛ اختر صورة أقل من 3 ميجابايت.');
+        e.target.value = '';
+        return;
+      }
+
+      const reader = new FileReader();
+      reader.onload = () => {
+        const result = typeof reader.result === 'string' ? reader.result : '';
+        if (!result) return;
+        writeDirectAvatar(result);
+        syncAllUserAvatarsEverywhere();
+        showToast('تم تحديث صورة الحساب.');
+      };
+      reader.readAsDataURL(file);
+      e.target.value = '';
+    });
+
+    document.body.appendChild(input);
   }
-
-  const maxBytes = 3 * 1024 * 1024;
-  if (file.size > maxBytes) {
-    showToast('حجم الصورة كبير؛ اختر صورة أقل من 3 ميجابايت.');
-    event.target.value = '';
-    return;
-  }
-
-  const reader = new FileReader();
-  reader.onload = () => {
-    const dataUrl = typeof reader.result === 'string' ? reader.result : '';
-    if (!dataUrl) {
-      showToast('تعذر قراءة الصورة.');
-      return;
-    }
-
-    state.profile = {
-      ...(state.profile || {}),
-      avatar: dataUrl
-    };
-    avatarMenuOpen = false;
-    saveState();
-    renderProfileSection();
-    showToast('تم حفظ صورة الحساب.');
-  };
-  reader.onerror = () => {
-    showToast('حدث خطأ أثناء تحميل الصورة.');
-  };
-  reader.readAsDataURL(file);
-  event.target.value = '';
+  return input;
 }
 
-function ensureProfileAvatarSlotExists() {
-  const profileView = document.getElementById('view-profile');
-  if (!profileView) return null;
-
-  let slot = document.getElementById('profileAvatarInteractiveSlot');
-  if (!slot) {
-    slot = document.createElement('div');
-    slot.id = 'profileAvatarInteractiveSlot';
-    slot.className = 'relative inline-flex items-center justify-center mb-3';
-
-    const form = profileView.querySelector('form') || profileView.querySelector('.surface-card');
-    if (form) {
-      form.prepend(slot);
-    } else {
-      profileView.prepend(slot);
-    }
-  }
-  return slot;
-}
-
-function mountInteractiveProfileAvatar() {
-  injectProfileAvatarStyles();
+function mountButtonsUnderAvatar() {
   const profileView = document.getElementById('view-profile');
   if (!profileView) return;
 
@@ -2618,100 +3011,63 @@ function mountInteractiveProfileAvatar() {
     wrapper.remove();
   });
 
-  const slot = ensureProfileAvatarSlotExists();
-  if (!slot) return;
+  const fileInput = ensureDirectAvatarInput();
+  const avatarImg = profileView.querySelector('[data-user-avatar-img]');
+  const avatarAnchor =
+    (avatarImg && avatarImg.closest('button, div')) ||
+    profileView.querySelector('.flex.items-center.gap-4 > div:first-child') ||
+    profileView.querySelector('.surface-card');
 
-  let trigger = slot.querySelector('.profile-avatar-trigger');
-  if (!trigger) {
-    slot.innerHTML = '';
+  if (!avatarAnchor) return;
 
-    trigger = document.createElement('button');
-    trigger.type = 'button';
-    trigger.className = 'profile-avatar-trigger';
-    trigger.setAttribute('title', 'خيارات صورة الحساب');
-    trigger.setAttribute('aria-label', 'خيارات صورة الحساب');
-    trigger.addEventListener('click', toggleAvatarActionMenu);
-    trigger.addEventListener('touchstart', () => {
-      trigger.classList.add('is-touched');
-      setTimeout(() => trigger.classList.remove('is-touched'), 900);
-    }, { passive: true });
+  let bar = document.getElementById('directAvatarButtonsBar');
+  if (!bar) {
+    bar = document.createElement('div');
+    bar.id = 'directAvatarButtonsBar';
+    bar.className = 'flex flex-wrap items-center gap-2 mt-2';
 
-    const img = document.createElement('img');
-    img.id = 'profileInteractiveAvatarImg';
-    img.alt = 'صورة الحساب';
-    img.className = 'hidden';
+    const changeBtn = document.createElement('button');
+    changeBtn.type = 'button';
+    changeBtn.id = 'directChangeAvatarBtn';
+    changeBtn.textContent = 'تغيير الصورة';
+    changeBtn.className = 'elevated-box px-3 py-1.5 rounded-xl text-xs font-semibold cursor-pointer hover:opacity-90 transition';
+    changeBtn.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      fileInput.click();
+    });
 
-    const fallback = document.createElement('span');
-    fallback.id = 'profileInteractiveAvatarFallback';
-    fallback.className = 'text-2xl font-bold';
-    fallback.style.color = 'var(--accent-text)';
+    const deleteBtn = document.createElement('button');
+    deleteBtn.type = 'button';
+    deleteBtn.id = 'directDeleteAvatarBtn';
+    deleteBtn.textContent = 'حذف الصورة';
+    deleteBtn.className = 'px-3 py-1.5 rounded-xl text-xs font-semibold cursor-pointer border border-rose-500/40 text-rose-400 hover:bg-rose-500/10 transition hidden';
+    deleteBtn.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      writeDirectAvatar('');
+      syncAllUserAvatarsEverywhere();
+      showToast('تم حذف الصورة.');
+    });
 
-    const overlay = document.createElement('span');
-    overlay.className = 'profile-avatar-overlay';
-    overlay.innerHTML = getEditPencilSvg();
+    bar.appendChild(changeBtn);
+    bar.appendChild(deleteBtn);
 
-    const input = document.createElement('input');
-    input.type = 'file';
-    input.id = 'profileAvatarUpload';
-    input.accept = 'image/*';
-    input.className = 'hidden';
-    input.addEventListener('change', handleAvatarFileUpload);
-
-    const menu = document.createElement('div');
-    menu.id = 'profileAvatarActionMenu';
-    menu.className = 'hidden absolute top-full mt-2 right-0 z-30 w-44 rounded-xl p-1.5 border shadow-xl space-y-1';
-    menu.innerHTML = `
-      <button
-        type="button"
-        onclick="triggerChangeAvatarPicker()"
-        class="w-full text-right px-3 py-2 rounded-lg text-xs font-semibold cursor-pointer hover:opacity-90 transition flex items-center justify-between"
-      >
-        <span>تغيير الصورة</span>
-        <span>✎</span>
-      </button>
-      <button
-        type="button"
-        data-delete-avatar-btn
-        onclick="deleteProfileAvatar()"
-        class="w-full text-right px-3 py-2 rounded-lg text-xs font-semibold text-rose-400 cursor-pointer hover:bg-rose-500/10 transition flex items-center justify-between"
-      >
-        <span>حذف الصورة</span>
-        <span>✕</span>
-      </button>
-    `;
-
-    trigger.appendChild(img);
-    trigger.appendChild(fallback);
-    trigger.appendChild(overlay);
-
-    slot.appendChild(trigger);
-    slot.appendChild(input);
-    slot.appendChild(menu);
-  }
-
-  const avatarData = state.profile?.avatar || '';
-  const initialChar = ((state.profile?.name || '').trim() || 'م').charAt(0).toUpperCase();
-  const imgEl = trigger.querySelector('#profileInteractiveAvatarImg');
-  const fallbackEl = trigger.querySelector('#profileInteractiveAvatarFallback');
-
-  if (avatarData) {
-    if (imgEl) {
-      imgEl.src = avatarData;
-      imgEl.classList.remove('hidden');
-    }
-    if (fallbackEl) fallbackEl.classList.add('hidden');
-  } else {
-    if (imgEl) {
-      imgEl.removeAttribute('src');
-      imgEl.classList.add('hidden');
-    }
-    if (fallbackEl) {
-      fallbackEl.textContent = initialChar;
-      fallbackEl.classList.remove('hidden');
+    if (avatarAnchor.parentElement && avatarAnchor.parentElement.classList.contains('flex-col')) {
+      avatarAnchor.insertAdjacentElement('afterend', bar);
+    } else if (avatarAnchor.parentNode) {
+      const stackWrapper = document.createElement('div');
+      stackWrapper.className = 'flex flex-col items-center shrink-0';
+      avatarAnchor.parentNode.insertBefore(stackWrapper, avatarAnchor);
+      stackWrapper.appendChild(avatarAnchor);
+      stackWrapper.appendChild(bar);
     }
   }
 
-  renderProfileAvatarMenuOnly();
+  const current = readDirectAvatar();
+  if (current && state && state.profile && !state.profile.avatar) {
+    state.profile.avatar = current;
+  }
   syncAllUserAvatarsEverywhere();
 }
 
@@ -2719,7 +3075,7 @@ function mountInteractiveProfileAvatar() {
    الصفحة الشخصية
 ===================================================================== */
 function renderProfileSection() {
-  mountInteractiveProfileAvatar();
+  mountButtonsUnderAvatar();
   hideManualSyncButtons();
 
   const nameEl = document.getElementById('profileDisplayName');
@@ -3283,7 +3639,9 @@ function renderAll() {
   renderMistakesSection();
   renderMocksSection();
   renderLinksSection();
-  renderHassaniSection();
+  if (typeof window.renderHassaniModelsSection === 'function') {
+    window.renderHassaniModelsSection();
+  }
   renderProfileSection();
   syncAllUserAvatarsEverywhere();
   mountCleanFooterInsideContentArea();
@@ -3327,7 +3685,10 @@ document.addEventListener('DOMContentLoaded', () => {
   ensureQuizReportModal();
   ensureExtraNavButtonsExist();
   ensureExtraViewsExist();
-  ensureProfileAvatarSlotExists();
+  if (typeof window.renderHassaniModelsSection === 'function') {
+    window.renderHassaniModelsSection();
+  }
+  mountButtonsUnderAvatar();
   bindTopTitleToDashboard();
   renderColorPresets();
   applyAppearance();
