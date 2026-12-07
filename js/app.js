@@ -914,7 +914,7 @@ function setAccentColor(hex) {
 }
 
 /* =====================================================================
-   التنقل والقوائم (ترتيب نظيف: بنك الأخطاء فوق روابط تهمك + الصفحة الشخصية فوق الإعدادات)
+   التنقل والقوائم (ترتيب نظيف: بنك الأخطاء فوق روابط تهمك + الصفحة الشخصية فوق الإعدادات + الحساني محفوظ)
 ===================================================================== */
 const CLEAN_SIDEBAR_ORDER = [
   'dashboard',
@@ -955,7 +955,7 @@ function orderSidebarCleanly(navContainer) {
     });
     existingButtons.forEach(btn => {
       if (byKey.has(btn.dataset.nav)) {
-        targetList.push(btn);
+        targetList.push(byKey.get(btn.dataset.nav));
         byKey.delete(btn.dataset.nav);
       }
     });
@@ -1130,6 +1130,12 @@ const MOCK_SECTION_ICON_SVG = `
   </svg>
 `;
 
+const HASSANI_SECTION_ICON_SVG = `
+  <svg data-hassani-icon="1" class="w-4 h-4 shrink-0" style="color: var(--text-secondary);" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">
+    <path stroke-linecap="round" stroke-linejoin="round" d="M12 6.253v13m0-13C10.832 5.477 9.246 5 7.5 5S4.168 5.477 3 6.253v13C4.168 18.477 5.754 18 7.5 18s3.332.477 4.5 1.253m0-13C13.168 5.477 14.754 5 16.5 5c1.747 0 3.332.477 4.5 1.253v13C19.832 18.477 18.247 18 16.5 18c-1.746 0-3.332.477-4.5 1.253" />
+  </svg>
+`;
+
 function getViewsParentContainer() {
   const dash = document.getElementById('view-dashboard');
   return dash ? dash.parentElement : null;
@@ -1138,6 +1144,27 @@ function getViewsParentContainer() {
 function ensureExtraViewsExist() {
   const parent = getViewsParentContainer();
   if (!parent) return;
+
+  if (!document.getElementById('view-hassani')) {
+    const hassaniSection = document.createElement('section');
+    hassaniSection.id = 'view-hassani';
+    hassaniSection.className = 'hidden space-y-6';
+    hassaniSection.innerHTML = `
+      <div class="surface-card rounded-2xl p-6 space-y-2">
+        <div class="flex items-center gap-3">
+          <div class="subtle-box p-2.5 rounded-xl shrink-0">
+            ${HASSANI_SECTION_ICON_SVG}
+          </div>
+          <div>
+            <h2 class="text-xl font-bold">الحساني</h2>
+            <p class="text-xs sm:text-sm" style="color: var(--text-muted);">قسم الحساني المخصص للمراجعة والملخصات.</p>
+          </div>
+        </div>
+      </div>
+      <div id="hassaniContentContainer" class="space-y-4"></div>
+    `;
+    parent.appendChild(hassaniSection);
+  }
 
   if (!document.getElementById('view-mocks')) {
     const mocksSection = document.createElement('section');
@@ -1204,6 +1231,29 @@ function ensureExtraNavButtonsExist() {
     ? `${sampleBtn.className.replace('nav-item-active', '').trim()} flex items-center gap-3 py-3 px-4`
     : 'nav-btn w-full text-right py-3 px-4 rounded-xl text-sm font-semibold flex items-center gap-3 cursor-pointer';
 
+  let hassaniBtn = document.querySelector('.nav-btn[data-nav="hassani"]');
+  if (!hassaniBtn) {
+    hassaniBtn = Array.from(document.querySelectorAll('.nav-btn')).find(btn =>
+      (btn.textContent || '').includes('الحساني')
+    );
+    if (hassaniBtn && !hassaniBtn.dataset.nav) {
+      hassaniBtn.dataset.nav = 'hassani';
+    }
+  }
+  if (!hassaniBtn && navContainer) {
+    hassaniBtn = document.createElement('button');
+    hassaniBtn.type = 'button';
+    hassaniBtn.dataset.nav = 'hassani';
+    hassaniBtn.className = baseBtnClass;
+    hassaniBtn.innerHTML = `
+      ${HASSANI_SECTION_ICON_SVG}
+      <span>الحساني</span>
+    `;
+    navContainer.appendChild(hassaniBtn);
+  } else if (hassaniBtn && !hassaniBtn.querySelector('svg')) {
+    hassaniBtn.insertAdjacentHTML('afterbegin', HASSANI_SECTION_ICON_SVG);
+  }
+
   let mocksBtn = document.querySelector('.nav-btn[data-nav="mocks"]');
   if (!mocksBtn) {
     mocksBtn = Array.from(document.querySelectorAll('.nav-btn')).find(btn =>
@@ -1264,6 +1314,33 @@ function ensureExtraNavButtonsExist() {
   orderSidebarCleanly(navContainer);
 }
 
+function renderHassaniSection() {
+  ensureExtraViewsExist();
+  const container = document.getElementById('hassaniContentContainer');
+  if (!container) return;
+
+  const customItems = typeof HASSANI_ITEMS !== 'undefined' && Array.isArray(HASSANI_ITEMS)
+    ? HASSANI_ITEMS
+    : null;
+
+  if (customItems && customItems.length) {
+    container.innerHTML = customItems.map(item => `
+      <div class="surface-card rounded-2xl p-5 space-y-2">
+        <div class="font-bold text-base">${escapeHtml(item.title || '')}</div>
+        <p class="text-xs sm:text-sm leading-relaxed" style="color: var(--text-secondary);">${escapeHtml(item.description || item.content || '')}</p>
+      </div>
+    `).join('');
+  } else if (!container.innerHTML.trim()) {
+    container.innerHTML = `
+      <div class="surface-card rounded-2xl p-5 space-y-2">
+        <div class="font-bold text-base">محتوى الحساني</div>
+        <p class="text-xs sm:text-sm leading-relaxed" style="color: var(--text-secondary);">قسم الحساني جاهز ومفعل ضمن التنقل الجانبي.</p>
+      </div>
+    `;
+  }
+  applySectionFade();
+}
+
 function navigateTo(view) {
   avatarMenuOpen = false;
   ensureExtraViewsExist();
@@ -1299,6 +1376,7 @@ function navigateTo(view) {
   else if (view === 'links') renderLinksSection();
   else if (view === 'profile') renderProfileSection();
   else if (view === 'settings') renderSettingsUI();
+  else if (view === 'hassani') renderHassaniSection();
 
   syncAllUserAvatarsEverywhere();
   applySectionFade();
@@ -2510,6 +2588,26 @@ function handleAvatarFileUpload(event) {
   event.target.value = '';
 }
 
+function ensureProfileAvatarSlotExists() {
+  const profileView = document.getElementById('view-profile');
+  if (!profileView) return null;
+
+  let slot = document.getElementById('profileAvatarInteractiveSlot');
+  if (!slot) {
+    slot = document.createElement('div');
+    slot.id = 'profileAvatarInteractiveSlot';
+    slot.className = 'relative inline-flex items-center justify-center mb-3';
+
+    const form = profileView.querySelector('form') || profileView.querySelector('.surface-card');
+    if (form) {
+      form.prepend(slot);
+    } else {
+      profileView.prepend(slot);
+    }
+  }
+  return slot;
+}
+
 function mountInteractiveProfileAvatar() {
   injectProfileAvatarStyles();
   const profileView = document.getElementById('view-profile');
@@ -2520,7 +2618,7 @@ function mountInteractiveProfileAvatar() {
     wrapper.remove();
   });
 
-  const slot = document.getElementById('profileAvatarInteractiveSlot');
+  const slot = ensureProfileAvatarSlotExists();
   if (!slot) return;
 
   let trigger = slot.querySelector('.profile-avatar-trigger');
@@ -3185,6 +3283,7 @@ function renderAll() {
   renderMistakesSection();
   renderMocksSection();
   renderLinksSection();
+  renderHassaniSection();
   renderProfileSection();
   syncAllUserAvatarsEverywhere();
   mountCleanFooterInsideContentArea();
@@ -3228,6 +3327,7 @@ document.addEventListener('DOMContentLoaded', () => {
   ensureQuizReportModal();
   ensureExtraNavButtonsExist();
   ensureExtraViewsExist();
+  ensureProfileAvatarSlotExists();
   bindTopTitleToDashboard();
   renderColorPresets();
   applyAppearance();
