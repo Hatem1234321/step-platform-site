@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>منصة مذاكرة ستيب — STEP Prep</title>
-  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%230f172a'/%3E%3Crect x='2' y='2' width='60' height='60' rx='14' fill='none' stroke='%231e3a8a' stroke-width='2'/%3E%3Cpath d='M41 21c-2-2.5-5.2-4-9-4-5.8 0-10 3.4-10 7.8 0 4.5 3.6 6.7 9.6 8 5.2 1.1 7.4 2.4 7.4 5.2 0 3.2-3.1 5.6-7.6 5.6-4.5 0-8-1.8-10.4-4.7l-4.5 4.2c3.2 3.8 8.3 6.2 14.8 6.2 8.3 0 14.2-4.6 14.2-11.5 0-5.4-3.6-8.2-10.3-9.6-4.8-1-6.8-2.1-6.8-4.4 0-2.1 2.2-3.6 5.4-3.6 3.1 0 5.6 1.1 7.3 3l4.7-4.5z' fill='%2360a5fa'/%3E%3C/svg%3E" />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3ClinearGradient id='stepGrad' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0%25' stop-color='%23565ad1'/%3E%3Cstop offset='100%25' stop-color='%2335389c'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='64' height='64' rx='16' fill='url(%23stepGrad)'/%3E%3Cpath d='M43 18H28a6 6 0 0 0-6 6v2a6 6 0 0 0 6 6h8a6 6 0 0 1 6 6v2a6 6 0 0 1-6 6H21' fill='none' stroke='%23ffffff' stroke-width='5.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3Ccircle cx='46' cy='18' r='3.5' fill='%23c7d2fe'/%3E%3C/svg%3E" />
   <script src="https://cdn.tailwindcss.com"></script>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -86,12 +86,20 @@
   </div>
 
   <!-- =========================================================
-  1. شاشة التسجيل الأولي
+1. شاشة التسجيل الأولي
   ========================================================== -->
   <div id="onboardingScreen" class="min-h-screen flex items-center justify-center p-4 sm:p-6">
     <div class="w-full max-w-xl surface-card rounded-2xl p-6 sm:p-8 shadow-sm view-enter space-y-6">
       <div class="flex items-center justify-between gap-2">
-        <span class="accent-badge text-xs font-semibold px-3 py-1 rounded-full">منصة مذاكرة ستيب</span>
+        <span class="accent-badge text-xs font-semibold px-3 py-1 rounded-full inline-flex items-center gap-2">
+          <span class="inline-flex items-center justify-center w-6 h-6 rounded-lg shrink-0" style="background: linear-gradient(135deg, var(--accent, #4347b6), var(--pri-bg, #35389c)); box-shadow: 0 4px 14px rgba(67, 71, 182, 0.35);">
+            <svg class="w-3.5 h-3.5 text-white" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M16.5 6.5H10a2.5 2.5 0 0 0-2.5 2.5v.5A2.5 2.5 0 0 0 10 12h4a2.5 2.5 0 0 1 2.5 2.5v.5a2.5 2.5 0 0 1-2.5 2.5H7.5" />
+              <circle cx="17.5" cy="6.5" r="1.4" fill="currentColor" stroke="none" />
+            </svg>
+          </span>
+          <span>منصة مذاكرة ستيب</span>
+        </span>
         <span id="auth-status" class="text-xs font-semibold px-3 py-1 rounded-full elevated-box">وضع الزائر (محلي)</span>
       </div>
 
@@ -270,7 +278,7 @@
   </div>
 
   <!-- =========================================================
-  2. الهيكل الرئيسي للمنصة
+2. الهيكل الرئيسي للمنصة
   ========================================================== -->
   <div id="mainApp" class="hidden min-h-screen block">
 
@@ -281,7 +289,15 @@
             <path stroke-linecap="round" stroke-linejoin="round" d="M4 6h16M4 12h16M4 18h16" />
           </svg>
         </button>
-        <span class="font-bold text-base">منصة ستيب</span>
+        <span class="inline-flex items-center gap-2 font-bold text-base">
+          <span class="inline-flex items-center justify-center w-9 h-9 rounded-xl shrink-0" style="background: linear-gradient(135deg, var(--accent, #4347b6), var(--pri-bg, #35389c)); box-shadow: 0 4px 14px rgba(67, 71, 182, 0.35);">
+            <svg class="w-5 h-5 text-white" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M16.5 6.5H10a2.5 2.5 0 0 0-2.5 2.5v.5A2.5 2.5 0 0 0 10 12h4a2.5 2.5 0 0 1 2.5 2.5v.5a2.5 2.5 0 0 1-2.5 2.5H7.5" />
+              <circle cx="17.5" cy="6.5" r="1.4" fill="currentColor" stroke="none" />
+            </svg>
+          </span>
+          <span>منصة ستيب</span>
+        </span>
       </div>
       <div class="flex items-center gap-2">
         <span id="mobileDaysBadge" class="accent-badge text-xs font-semibold px-2.5 py-1 rounded-full"></span>
@@ -308,9 +324,17 @@
     >
       <div class="p-4">
         <div class="flex items-center justify-between px-2 py-3 mb-4 border-b" style="border-color: var(--border-color);">
-          <div>
-            <div class="font-bold text-lg">منصة ستيب</div>
-            <div class="text-xs mt-0.5" style="color: var(--text-muted);">قرامر • ريدنق • استماع</div>
+          <div class="flex items-center gap-2.5">
+            <span class="inline-flex items-center justify-center w-9 h-9 rounded-xl shrink-0" style="background: linear-gradient(135deg, var(--accent, #4347b6), var(--pri-bg, #35389c)); box-shadow: 0 4px 14px rgba(67, 71, 182, 0.35);">
+              <svg class="w-5 h-5 text-white" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M16.5 6.5H10a2.5 2.5 0 0 0-2.5 2.5v.5A2.5 2.5 0 0 0 10 12h4a2.5 2.5 0 0 1 2.5 2.5v.5a2.5 2.5 0 0 1-2.5 2.5H7.5" />
+                <circle cx="17.5" cy="6.5" r="1.4" fill="currentColor" stroke="none" />
+              </svg>
+            </span>
+            <div>
+              <div class="font-bold text-lg leading-tight">منصة ستيب</div>
+              <div class="text-xs mt-0.5" style="color: var(--text-muted);">قرامر • ريدنق • استماع</div>
+            </div>
           </div>
           <button id="closeSidebarBtn" type="button" class="lg:hidden p-1.5 rounded-lg subtle-box cursor-pointer" aria-label="إغلاق القائمة">
             <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
@@ -622,7 +646,7 @@
             <div>
               <label class="block text-xs sm:text-sm font-medium mb-2" style="color: var(--text-secondary);">لون المنصة (يندمج تلقائياً مع الخلفية والأزرار)</label>
               <div class="flex flex-wrap gap-2 mb-3" id="colorPresets"></div>
-              <div class="flex items-center gap-3 pt-1">
+              <div class="flex flex-wrap items-center gap-3 pt-1">
                 <label for="customColorPicker" class="text-xs sm:text-sm" style="color: var(--text-secondary);">لون مخصص:</label>
                 <input id="customColorPicker" type="color" class="w-10 h-10 rounded-lg cursor-pointer bg-transparent border-0" oninput="setAccentColor(this.value)" />
                 <span id="currentHexLabel" class="text-xs font-mono uppercase elevated-box px-2.5 py-1 rounded-lg"></span>
@@ -770,13 +794,16 @@
               rel="noopener noreferrer"
               class="elevated-box px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold inline-flex items-center gap-2 hover:opacity-90 transition"
             >
+              <svg class="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="#25D366" aria-hidden="true">
+                <path d="M12.031 6.172c-3.181 0-5.767 2.586-5.768 5.766-.001 1.298.38 2.27 1.019 3.287l-.582 2.128 2.182-.573c.978.58 1.911.928 3.145.929 3.178 0 5.767-2.587 5.768-5.766.001-3.187-2.575-5.77-5.764-5.771zm3.392 8.244c-.144.405-.837.774-1.17.824-.299.045-.677.063-1.092-.069-.252-.08-.575-.187-.988-.365-1.739-.751-2.874-2.502-2.961-2.617-.087-.116-.708-.94-.708-1.793s.448-1.273.607-1.446c.159-.173.346-.217.462-.217l.332.006c.106.005.249-.04.39.298.144.347.491 1.2.534 1.287.043.087.072.188.014.304-.058.116-.087.188-.173.289l-.26.304c-.087.086-.177.18-.076.354.101.174.449.741.964 1.201.662.591 1.221.774 1.394.86s.274.072.376-.043c.101-.116.433-.506.549-.68.116-.173.231-.145.39-.087s1.011.477 1.184.564.289.13.332.202c.045.072.045.419-.1.824zM12 2C6.477 2 2 6.477 2 12c0 1.89.525 3.66 1.438 5.168L2.546 20.2a1.5 1.5 0 0 0 1.854 1.854l3.032-.892A9.957 9.957 0 0 0 12 22c5.523 0 10-4.477 10-10S17.523 2 12 2z"/>
+              </svg>
               <span>واتساب: 0548259577</span>
             </a>
           </div>
 
-          <div class="subtle-box rounded-xl px-3.5 py-2.5 text-xs sm:text-sm leading-relaxed" style="color: var(--text-muted);">
-            تنبيه: تم برمجة وتطوير هذه المنصة بمساعدة الذكاء الاصطناعي (AI)، ففي حال وجود أي خطأ أرجو التواصل معي.
-          </div>
+          <p class="text-[11px] sm:text-xs" style="color: var(--text-muted);">
+            تم برمجة وتطوير هذه المنصة بمساعدة الذكاء الاصطناعي
+          </p>
         </div>
       </footer>
 
@@ -784,162 +811,52 @@
   </div>
 
   <!-- =========================================================
-  3. نافذة الاختبار المستقلة
+3. صفحة الاختبار المستقلة
   ========================================================== -->
-  <div id="quizRunnerModal" class="fixed inset-0 z-50 hidden overflow-y-auto" style="background-color: var(--bg-app);">
-    <div class="min-h-screen flex flex-col justify-between max-w-4xl mx-auto p-4 sm:p-6 lg:p-8">
-      <header class="surface-card rounded-2xl p-4 sm:p-5 flex flex-wrap items-center justify-between gap-3">
+  <div id="quizRunnerModal" class="hidden fixed inset-0 z-50 overflow-y-auto bg-slate-950/90 backdrop-blur-sm">
+    <div class="min-h-screen max-w-3xl mx-auto p-4 sm:p-6 flex flex-col justify-between gap-4">
+      <div class="surface-card rounded-2xl p-4 sm:p-5 flex flex-wrap items-center justify-between gap-3">
         <div>
-          <div class="flex items-center gap-2">
-            <span id="runnerSectionBadge" class="accent-badge text-xs font-semibold px-2.5 py-0.5 rounded-full"></span>
-            <span id="runnerProgressLabel" class="text-xs" style="color: var(--text-muted);"></span>
-          </div>
+          <span id="runnerSectionBadge" class="accent-badge text-xs font-semibold px-2.5 py-0.5 rounded-full"></span>
           <h2 id="runnerTitle" class="text-base sm:text-lg font-bold mt-1"></h2>
         </div>
 
         <div class="flex items-center gap-3">
-          <div class="subtle-box px-3.5 py-2 rounded-xl text-xs font-mono font-semibold flex items-center gap-1.5">
-            <span>الوقت:</span>
-            <span id="runnerTimer" style="color: var(--accent-text);">00:00</span>
+          <div class="subtle-box px-3.5 py-2 rounded-xl text-center">
+            <div class="text-[10px]" style="color: var(--text-muted);">المؤقت</div>
+            <div id="runnerTimer" class="font-mono text-sm font-bold" style="color: var(--accent-text);">00:00</div>
           </div>
-          <button
-            type="button"
-            onclick="closeQuizRunner()"
-            class="elevated-box px-3.5 py-2 rounded-xl text-xs font-semibold cursor-pointer hover:opacity-90"
-          >
-            خروج من الاختبار
+          <div class="subtle-box px-3.5 py-2 rounded-xl text-center">
+            <div class="text-[10px]" style="color: var(--text-muted);">التقدم</div>
+            <div id="runnerProgressLabel" class="text-xs font-bold">1 / 1</div>
+          </div>
+          <button type="button" onclick="closeQuizRunner()" class="elevated-box px-3.5 py-2 rounded-xl text-xs font-semibold cursor-pointer">
+            إغلاق
           </button>
         </div>
-      </header>
+      </div>
 
-      <main id="runnerBody" class="my-6 surface-card rounded-2xl p-5 sm:p-7 space-y-5 view-enter"></main>
+      <div id="runnerBody" class="surface-card rounded-2xl p-5 sm:p-7 space-y-5 flex-1"></div>
 
-      <footer class="surface-card rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
-        <button
-          id="runnerPrevBtn"
-          type="button"
-          onclick="runnerPrevQuestion()"
-          class="elevated-box px-4 py-2 rounded-xl text-xs font-semibold cursor-pointer"
-        >
+      <div class="surface-card rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
+        <button id="runnerPrevBtn" type="button" onclick="runnerPrevQuestion()" class="elevated-box px-4 py-2.5 rounded-xl text-xs sm:text-sm font-semibold cursor-pointer disabled:opacity-40">
           السؤال السابق
         </button>
 
-        <div class="flex items-center gap-2.5">
-          <button
-            id="runnerMarkLessonBtn"
-            type="button"
-            onclick="runnerToggleCurrentLessonComplete()"
-            class="hidden subtle-box px-4 py-2 rounded-xl text-xs font-semibold cursor-pointer"
-          >
-            تحديد الدرس كمكتمل
+        <div class="flex items-center gap-2">
+          <button id="runnerMarkLessonBtn" type="button" onclick="runnerToggleCurrentLessonComplete()" class="hidden elevated-box px-4 py-2.5 rounded-xl text-xs sm:text-sm font-semibold cursor-pointer">
+            تحديد كمكتمل
           </button>
-          <button
-            id="runnerNextBtn"
-            type="button"
-            onclick="runnerNextQuestion()"
-            class="accent-btn px-5 py-2 rounded-xl text-xs font-semibold cursor-pointer"
-          >
+          <button id="runnerNextBtn" type="button" onclick="runnerNextQuestion()" class="accent-btn px-5 py-2.5 rounded-xl text-xs sm:text-sm font-semibold cursor-pointer">
             السؤال التالي
           </button>
         </div>
-      </footer>
+      </div>
     </div>
   </div>
 
-  <!-- ضمان وجود بيانات افتراضية للوحدات والدروس إذا لم يكن js/data.js معرّفاً -->
-  <script>
-    if (typeof window.STUDY_DATA === 'undefined') {
-      window.STUDY_DATA = {
-        grammar: [
-          {
-            id: 'g-1',
-            section: 'grammar',
-            title: 'الأزمنة الأساسية (Present & Past)',
-            duration: '15 دقيقة',
-            summary: 'الفرق بين المضارع البسيط والمستمر والماضي البسيط في أسئلة ستيب.',
-            explanation: 'نستخدم المضارع البسيط للحقائق والعادات، والمضارع المستمر لحدث يحدث الآن، والماضي البسيط لحدث انتهى في وقت محدد.',
-            examples: [
-              { en: 'She studies every evening.', ar: 'هي تذاكر كل مساء.', note: 'مضارع بسيط لأنه عادة متكررة.' },
-              { en: 'They visited Jeddah last week.', ar: 'هم زاروا جدة الأسبوع الماضي.', note: 'ماضٍ بسيط لوجود last week.' }
-            ],
-            quiz: [
-              {
-                q: 'Ali usually ____ to work by bus.',
-                options: ['go', 'goes', 'going', 'went'],
-                answer: 1,
-                explanation: 'الفاعل مفرد (Ali) والزمن مضارع بسيط لذلك نضيف es.'
-              },
-              {
-                q: 'We ____ the match yesterday.',
-                options: ['watch', 'watches', 'watched', 'watching'],
-                answer: 2,
-                explanation: 'كلمة yesterday تدل على الماضي البسيط.'
-              }
-            ]
-          },
-          {
-            id: 'g-2',
-            section: 'grammar',
-            title: 'حروف الجر وأدوات الربط',
-            duration: '12 دقيقة',
-            summary: 'استخدام in / on / at ومعاني because / although / although.',
-            explanation: 'نستخدم in للشهور والسنوات والفترات الطويلة، on للأيام والتواريخ، وat للأوقات المحددة.',
-            examples: [
-              { en: 'The exam is on Monday.', ar: 'الاختبار يوم الاثنين.', note: 'نستخدم on قبل أيام الأسبوع.' }
-            ],
-            quiz: [
-              {
-                q: 'The meeting starts ____ 9:00 AM.',
-                options: ['in', 'on', 'at', 'to'],
-                answer: 2,
-                explanation: 'نستخدم at مع الساعات المحددة.'
-              }
-            ]
-          }
-        ],
-        reading: [
-          {
-            id: 'r-1',
-            section: 'reading',
-            title: 'استخراج الفكرة الرئيسية والتفاصيل',
-            duration: '20 دقيقة',
-            summary: 'التدرب على قراءة النصوص القصيرة وفهم الغرض من الفقرة.',
-            passage: 'Renewable energy sources such as solar and wind power have grown rapidly over the past decade. Countries invest in clean energy to reduce emissions and ensure long-term energy security.',
-            arabicSummary: 'النص يتحدث عن نمو الطاقة المتجددة كالشمس والرياح لتقليل الانبعاثات وتعزيز أمن الطاقة.',
-            quiz: [
-              {
-                q: 'What is the main reason countries invest in clean energy?',
-                options: ['To increase costs', 'To reduce emissions', 'To stop travel', 'To shorten days'],
-                answer: 1,
-                explanation: 'ورد في النص أن الاستثمار يهدف لتقليل الانبعاثات وضمان أمن الطاقة.'
-              }
-            ]
-          }
-        ],
-        listening: [
-          {
-            id: 'l-1',
-            section: 'listening',
-            title: 'فهم المحادثات القصيرة والإعلانات',
-            duration: '15 دقيقة',
-            summary: 'التقاط الأرقام والمواعيد والتغييرات في الخطط الصوتية.',
-            transcript: 'Attention passengers: Flight ST-402 to Riyadh has been delayed from 3:15 PM to 4:00 PM due to weather conditions.',
-            arabicSummary: 'إعلان عن تأجيل الرحلة ST-402 إلى الرياض من 3:15 إلى 4:00 مساءً بسبب الأحوال الجوية.',
-            quiz: [
-              {
-                q: 'What is the new departure time?',
-                options: ['3:15 PM', '4:00 PM', '5:00 PM', '2:15 PM'],
-                answer: 1,
-                explanation: 'تم تأجيل موعد الإقلاع إلى 4:00 مساءً.'
-              }
-            ]
-          }
-        ]
-      };
-    }
-  </script>
-  <script src="js/data.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="js/data.js"></script>
   <script src="js/app.js"></script>
 </body>
 </html>
