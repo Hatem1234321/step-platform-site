@@ -5,7 +5,14 @@ const SUPABASE_ANON_KEY = 'sb_publishable_5JWAuDLjBkpvsefbZxeR7A_8UqpsYeV';
 const LOCAL_PROGRESS_KEY = 'step_platform_local_progress';
 const STORAGE_KEY = 'step_study_platform_v2';
 const USER_STORAGE_PREFIX = 'step_study_platform_user_';
-const DEFAULT_ACCENT_COLOR = '#375b9a';
+const DEFAULT_ACCENT_COLOR = '#4347b6';
+
+const SAFE_PLAN_LABELS = {
+  quick: 'خطة مستعجلة (تأسيس سريع)',
+  week: 'خطة 7 أيام',
+  '15days': 'خطة 15 يوم',
+  month: 'خطة 30 يوم'
+};
 
 let sbClient = null;
 let currentUser = null;
@@ -26,6 +33,13 @@ if (window.supabase && typeof window.supabase.createClient === 'function') {
     }
   });
   window.sbClient = sbClient;
+}
+
+function getPlanDisplayName(planKey) {
+  if (typeof PLAN_LABELS !== 'undefined' && PLAN_LABELS && PLAN_LABELS[planKey]) {
+    return PLAN_LABELS[planKey];
+  }
+  return SAFE_PLAN_LABELS[planKey] || SAFE_PLAN_LABELS.month;
 }
 
 function getStorageKeyForUser(user) {
@@ -52,27 +66,112 @@ async function supabaseRestFetch(path, options = {}) {
 }
 window.supabaseRestFetch = supabaseRestFetch;
 
+function translateAuthError(err, mode = 'login') {
+  const raw = String(err?.message || err || '').toLowerCase();
+
+  if (raw.includes('invalid login credentials') || raw.includes('invalid_credentials')) {
+    return 'بيانات الدخول غير صحيحة؛ تأكد من البريد الإلكتروني وكلمة المرور أو أنشئ حساباً جديداً.';
+  }
+  if (raw.includes('email not confirmed')) {
+    return 'الحساب يحتاج لتأكيد البريد؛ عطّل خيار Confirm sign up من إعدادات Emails في Supabase للدخول المباشر.';
+  }
+  if (raw.includes('user already registered') || raw.includes('already exists')) {
+    return 'هذا البريد الإلكتروني مسجل مسبقاً؛ جرّب تسجيل الدخول بدلاً من إنشاء حساب جديد.';
+  }
+  if (raw.includes('password should be at least') || raw.includes('weak_password')) {
+    return 'كلمة المرور ضعيفة أو قصيرة؛ استخدم 6 أحرف أو أرقام على الأقل.';
+  }
+  if (raw.includes('new password should be different')) {
+    return 'كلمة المرور الجديدة يجب أن تختلف عن كلمة المرور الحالية.';
+  }
+  if (raw.includes('unable to validate email address') || raw.includes('invalid email')) {
+    return 'صيغة البريد الإلكتروني غير صحيحة؛ اكتب بريداً مثل name@example.com.';
+  }
+  if (raw.includes('rate limit') || raw.includes('too many requests')) {
+    return 'محاولات كثيرة خلال وقت قصير؛ انتظر قليلاً ثم أعد المحاولة.';
+  }
+  if (raw.includes('network') || raw.includes('fetch')) {
+    return 'تعذر الاتصال بالخادم؛ تحقق من اتصالك بالإنترنت.';
+  }
+
+  return mode === 'signup'
+    ? 'تعذر إنشاء الحساب؛ تحقق من صحة البيانات وأعد المحاولة.'
+    : 'تعذر تسجيل الدخول؛ تحقق من البريد الإلكتروني وكلمة المرور.';
+}
+
+function ensurePasswordHintAndErrorUi() {
+  const form = document.getElementById('emailAuthForm');
+  const passEl = document.getElementById('authPasswordInput');
+  if (!form || !passEl) return;
+
+  if (!document.getElementById('authPasswordRequirementHint')) {
+    const hint = document.createElement('p');
+    hint.id = 'authPasswordRequirementHint';
+    hint.className = 'text-[11px] mt-1.5 leading-relaxed';
+    hint.style.color = 'var(--text-muted)';
+    hint.textContent = 'شروط كلمة المرور: 6 أحرف أو أرقام على الأقل (يُفضّل مزيج من أحرف وأرقام).';
+    passEl.insertAdjacentElement('afterend', hint);
+  }
+
+  if (!document.getElementById('authInlineErrorBox')) {
+    const errBox = document.createElement('div');
+    errBox.id = 'authInlineErrorBox';
+    errBox.className = 'hidden rounded-xl px-3.5 py-2.5 text-xs font-semibold border border-rose-500/40 bg-rose-500/15 text-rose-200';
+    form.appendChild(errBox);
+  }
+}
+
+function setAuthInlineError(msg) {
+  ensurePasswordHintAndErrorUi();
+  const errBox = document.getElementById('authInlineErrorBox');
+  if (!errBox) return;
+  if (!msg) {
+    errBox.textContent = '';
+    errBox.classList.add('hidden');
+  } else {
+    errBox.textContent = msg;
+    errBox.classList.remove('hidden');
+  }
+}
+
 function sanitizeStateObject(rawState) {
   const def = getDefaultState();
   const parsed = rawState && typeof rawState === 'object' ? rawState : {};
   const mergedAppearance = { ...def.appearance, ...(parsed.appearance || {}) };
 
-  const normalizedOld = String(mergedAppearance.accent || '').toLowerCase();
-  if (
-    !normalizedOld ||
-    normalizedOld === '#0f766e' ||
-    normalizedOld === '#1e3a5f' ||
-    normalizedOld === '#182f57'
-  ) {
-    mergedAppearance.accent = DEFAULT_ACCENT_COLOR;
+  const rawAccent = String(mergedAppearance.accent || '').trim();
+  const isValidHex = /^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(rawAccent);
+  mergedAppearance.accent = isValidHex ? rawAccent : DEFAULT_ACCENT_COLOR;
+
+  const rawCustomPlan = parsed.customPlan && typeof parsed.customPlan === 'object' ? parsed.customPlan : {};
+  const daysNum = Math.max(1, Math.min(90, parseInt(rawCustomPlan.days, 10) || 14));
+  const mergedCustomPlan = {
+    ...def.customPlan,
+    ...rawCustomPlan,
+    days: daysNum,
+    curriculumPerDay: Array.isArray(rawCustomPlan.curriculumPerDay) && rawCustomPlan.curriculumPerDay.length
+      ? rawCustomPlan.curriculumPerDay
+      : def.customPlan.curriculumPerDay,
+    dailyTasks: rawCustomPlan.dailyTasks && typeof rawCustomPlan.dailyTasks === 'object'
+      ? rawCustomPlan.dailyTasks
+      : {},
+    daySelections: rawCustomPlan.daySelections && typeof rawCustomPlan.daySelections === 'object'
+      ? rawCustomPlan.daySelections
+      : {}
+  };
+
+  const mergedProfile = { ...def.profile, ...(parsed.profile || {}) };
+  if (!mergedProfile.examDate) {
+    mergedProfile.examDate = def.profile.examDate;
   }
 
   return {
     ...def,
     ...parsed,
     onboarded: Boolean(parsed.onboarded),
-    profile: { ...def.profile, ...(parsed.profile || {}) },
+    profile: mergedProfile,
     appearance: mergedAppearance,
+    customPlan: mergedCustomPlan,
     completedLessons: Array.isArray(parsed.completedLessons) ? parsed.completedLessons : [],
     completedQuizzes: Array.isArray(parsed.completedQuizzes) ? parsed.completedQuizzes : [],
     listenedLessons: Array.isArray(parsed.listenedLessons) ? parsed.listenedLessons : [],
@@ -227,6 +326,7 @@ async function applyCloudProgressToPlatform(user) {
       state = normalized;
       forceAuthGateScreen = false;
       persistStateLocally(state);
+      lastThemeKey = '';
       applyAppearance();
       syncScreens({ scrollTop: false });
     } else {
@@ -253,6 +353,7 @@ async function applyCloudProgressToPlatform(user) {
         forceAuthGateScreen = false;
         isSyncingFromCloud = false;
         await saveProgressToCloud(state);
+        lastThemeKey = '';
         applyAppearance();
         syncScreens({ scrollTop: false });
       } else {
@@ -263,6 +364,7 @@ async function applyCloudProgressToPlatform(user) {
         forceAuthGateScreen = false;
         guestEnteredSetup = true;
         persistStateLocally(state);
+        lastThemeKey = '';
         applyAppearance();
         syncScreens({ scrollTop: false });
       }
@@ -278,6 +380,7 @@ async function signInWithGoogle() {
     return;
   }
 
+  setAuthInlineError('');
   forceAuthGateScreen = false;
   const { error } = await sbClient.auth.signInWithOAuth({
     provider: 'google',
@@ -288,12 +391,17 @@ async function signInWithGoogle() {
 
   if (error) {
     console.error('فشل تسجيل الدخول عبر Google:', error.message);
-    showToast('تعذر بدء تسجيل الدخول عبر Google.');
+    const msg = translateAuthError(error, 'login');
+    setAuthInlineError(msg);
+    showToast(msg);
   }
 }
 
 function setEmailAuthMode(mode) {
   authMode = mode === 'signup' ? 'signup' : 'login';
+  ensurePasswordHintAndErrorUi();
+  setAuthInlineError('');
+
   const loginTab = document.getElementById('emailTabLogin');
   const signupTab = document.getElementById('emailTabSignup');
   const submitBtn = document.getElementById('emailAuthSubmitBtn');
@@ -312,8 +420,13 @@ function setEmailAuthMode(mode) {
 
 async function handleEmailPasswordSubmit(e) {
   if (e) e.preventDefault();
+  ensurePasswordHintAndErrorUi();
+  setAuthInlineError('');
+
   if (!sbClient) {
-    showToast('مكتبة Supabase غير متاحة حالياً.');
+    const msg = 'مكتبة Supabase غير متاحة حالياً.';
+    setAuthInlineError(msg);
+    showToast(msg);
     return;
   }
 
@@ -321,65 +434,87 @@ async function handleEmailPasswordSubmit(e) {
   const passEl = document.getElementById('authPasswordInput');
   const submitBtn = document.getElementById('emailAuthSubmitBtn');
 
-  const email = emailEl ? emailEl.value.trim() : '';
+  const email = (emailEl ? emailEl.value : '').trim().toLowerCase();
   const password = passEl ? passEl.value : '';
 
-  if (!email || !password) {
-    showToast('أدخل البريد الإلكتروني وكلمة المرور.');
+  if (!email) {
+    const msg = 'اكتب البريد الإلكتروني أولاً.';
+    setAuthInlineError(msg);
+    emailEl?.focus();
     return;
   }
 
-  if (password.length < 6) {
-    showToast('كلمة المرور يجب أن تكون 6 أحرف على الأقل.');
+  if (!password || password.length < 6) {
+    const msg = 'كلمة المرور يجب أن تكون 6 أحرف أو أرقام على الأقل.';
+    setAuthInlineError(msg);
+    passEl?.focus();
     return;
   }
 
   if (submitBtn) submitBtn.disabled = true;
+  forceAuthGateScreen = false;
 
   try {
     if (authMode === 'signup') {
-      const { data, error } = await sbClient.auth.signUp({
-        email,
-        password,
-        options: {
-          emailRedirectTo: window.location.href.split('#')[0].split('?')[0]
-        }
-      });
+      const { data, error } = await sbClient.auth.signUp({ email, password });
 
       if (error) {
-        showToast(error.message || 'تعذر إنشاء الحساب.');
+        const msg = translateAuthError(error, 'signup');
+        setAuthInlineError(msg);
+        showToast(msg);
+        return;
+      }
+
+      if (data?.user && Array.isArray(data.user.identities) && data.user.identities.length === 0) {
+        const msg = 'هذا البريد مسجل مسبقاً؛ انتقل إلى تسجيل الدخول.';
+        setAuthInlineError(msg);
+        setEmailAuthMode('login');
+        return;
+      }
+
+      let activeSession = data?.session || null;
+      if (!activeSession) {
+        const signInRes = await sbClient.auth.signInWithPassword({ email, password });
+        if (signInRes?.error) {
+          const msg = translateAuthError(signInRes.error, 'login');
+          setAuthInlineError(msg);
+          showToast(msg);
+          return;
+        }
+        activeSession = signInRes?.data?.session || null;
+      }
+
+      if (activeSession?.user) {
+        currentUser = activeSession.user;
+        guestEnteredSetup = true;
+        updateAuthUI(currentUser);
+        await applyCloudProgressToPlatform(currentUser);
+        showToast('تم إنشاء الحساب وتسجيل الدخول بنجاح.');
+        return;
+      }
+
+      setAuthInlineError('تم إنشاء الحساب؛ عطّل Confirm sign up في Supabase إذا لم يدخل تلقائياً.');
+      setEmailAuthMode('login');
+    } else {
+      const { data, error } = await sbClient.auth.signInWithPassword({ email, password });
+
+      if (error) {
+        const msg = translateAuthError(error, 'login');
+        setAuthInlineError(msg);
+        showToast(msg);
         return;
       }
 
       if (data?.session?.user) {
         currentUser = data.session.user;
-        forceAuthGateScreen = false;
         guestEnteredSetup = true;
         updateAuthUI(currentUser);
         await applyCloudProgressToPlatform(currentUser);
-        showToast('تم إنشاء الحساب وتسجيل الدخول بنجاح.');
+        showToast('تم تسجيل الدخول بنجاح.');
       } else {
-        showToast('تم إنشاء الحساب؛ إذا كان تفعيل البريد مفعلاً فراجع بريدك ثم سجّل دخولك.');
-        setEmailAuthMode('login');
-      }
-    } else {
-      const { data, error } = await sbClient.auth.signInWithPassword({
-        email,
-        password
-      });
-
-      if (error) {
-        showToast('البريد الإلكتروني أو كلمة المرور غير صحيحة.');
-        return;
-      }
-
-      if (data?.user) {
-        currentUser = data.user;
-        forceAuthGateScreen = false;
-        guestEnteredSetup = true;
-        updateAuthUI(currentUser);
-        await applyCloudProgressToPlatform(currentUser);
-        showToast('تم تسجيل الدخول واستعادة بيانات حسابك.');
+        const msg = 'تعذر إنشاء جلسة الدخول؛ تحقق من إعدادات الحساب في Supabase.';
+        setAuthInlineError(msg);
+        showToast(msg);
       }
     }
   } finally {
@@ -400,18 +535,24 @@ async function signOutUser() {
   forceAuthGateScreen = true;
   currentUser = null;
   guestEnteredSetup = false;
-  state = getDefaultState();
-  state.onboarded = false;
-  state.profile.name = '';
 
   if (sbClient) {
     try {
       await sbClient.auth.signOut({ scope: 'local' });
-    } catch (err) {
-      console.error('فشل تسجيل الخروج:', err);
-    }
+    } catch {}
   }
 
+  try {
+    Object.keys(localStorage).forEach((key) => {
+      if (key.startsWith('sb-') && key.includes('-auth-token')) {
+        localStorage.removeItem(key);
+      }
+    });
+  } catch {}
+
+  state = getDefaultState();
+  state.onboarded = false;
+  state.profile.name = '';
   memoryFallbackState = JSON.parse(JSON.stringify(state));
   setLocalProgress(state);
   try {
@@ -428,9 +569,106 @@ async function signOutUser() {
   if (authGate) authGate.classList.remove('hidden');
   if (profileSetup) profileSetup.classList.add('hidden');
 
+  setAuthInlineError('');
   updateAuthUI(null);
   resetScrollToTop();
-  showToast('تم تسجيل الخروج؛ عدت إلى صفحة إنشاء الحساب وتسجيل الدخول.');
+  showToast('تم تسجيل الخروج؛ يمكنك تسجيل الدخول الآن.');
+}
+
+async function changeUserPassword(newPassword, confirmPassword) {
+  if (!sbClient || !currentUser) {
+    showToast('يجب تسجيل الدخول بحساب متصل لتغيير كلمة المرور.');
+    return false;
+  }
+
+  const cleanPass = String(newPassword || '');
+  const cleanConfirm = String(confirmPassword || '');
+
+  if (cleanPass.length < 6) {
+    showToast('كلمة المرور الجديدة يجب أن تكون 6 أحرف أو أرقام على الأقل.');
+    return false;
+  }
+
+  if (cleanPass !== cleanConfirm) {
+    showToast('تأكيد كلمة المرور غير مطابق لكلمة المرور الجديدة.');
+    return false;
+  }
+
+  const { error } = await sbClient.auth.updateUser({ password: cleanPass });
+  if (error) {
+    showToast(translateAuthError(error, 'login'));
+    return false;
+  }
+
+  showToast('تم تغيير كلمة المرور بنجاح.');
+  return true;
+}
+
+function ensureChangePasswordUi() {
+  const settingsView = document.getElementById('view-settings');
+  if (!settingsView) return;
+
+  let card = document.getElementById('changePasswordCard');
+  if (!card) {
+    card = document.createElement('div');
+    card.id = 'changePasswordCard';
+    card.className = 'surface-card rounded-2xl p-6 space-y-4';
+    card.innerHTML = `
+      <div class="space-y-1">
+        <h3 class="text-base sm:text-lg font-bold">تغيير كلمة المرور</h3>
+        <p class="text-xs" style="color: var(--text-muted);">
+          تحديث كلمة المرور لحسابك الحالي في Supabase (6 أحرف أو أرقام على الأقل).
+        </p>
+      </div>
+
+      <form id="changePasswordForm" class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <input
+          type="password"
+          id="newPasswordInput"
+          placeholder="كلمة المرور الجديدة"
+          class="subtle-box rounded-xl px-4 py-2.5 text-xs sm:text-sm outline-none"
+        />
+        <input
+          type="password"
+          id="confirmNewPasswordInput"
+          placeholder="تأكيد كلمة المرور الجديدة"
+          class="subtle-box rounded-xl px-4 py-2.5 text-xs sm:text-sm outline-none"
+        />
+        <div class="sm:col-span-2 flex justify-end">
+          <button
+            type="submit"
+            id="changePasswordSubmitBtn"
+            class="accent-btn px-5 py-2.5 rounded-xl text-xs sm:text-sm font-semibold cursor-pointer"
+          >
+            حفظ كلمة المرور الجديدة
+          </button>
+        </div>
+      </form>
+    `;
+
+    settingsView.appendChild(card);
+
+    const form = card.querySelector('#changePasswordForm');
+    form?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const newPassEl = document.getElementById('newPasswordInput');
+      const confirmEl = document.getElementById('confirmNewPasswordInput');
+      const btn = document.getElementById('changePasswordSubmitBtn');
+
+      if (btn) btn.disabled = true;
+      try {
+        const ok = await changeUserPassword(newPassEl?.value, confirmEl?.value);
+        if (ok) {
+          if (newPassEl) newPassEl.value = '';
+          if (confirmEl) confirmEl.value = '';
+        }
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    });
+  }
+
+  card.classList.toggle('hidden', !currentUser);
 }
 
 function setOnboardingStep(stepName) {
@@ -441,6 +679,7 @@ function setOnboardingStep(stepName) {
   if (stepName === 'auth' || forceAuthGateScreen) {
     authGate.classList.remove('hidden');
     profileSetup.classList.add('hidden');
+    ensurePasswordHintAndErrorUi();
     return;
   }
 
@@ -493,6 +732,7 @@ function updateAuthUI(user) {
   }
 
   hideManualSyncButtons();
+  ensureChangePasswordUi();
 
   if (!state.onboarded) {
     setOnboardingStep(forceAuthGateScreen ? 'auth' : (user || guestEnteredSetup ? 'profile' : 'auth'));
@@ -500,9 +740,11 @@ function updateAuthUI(user) {
 }
 
 async function initAuthAndCloudSync() {
+  ensurePasswordHintAndErrorUi();
   document.getElementById('google-login-btn')?.addEventListener('click', signInWithGoogle);
   document.getElementById('logout-btn')?.addEventListener('click', signOutUser);
   document.getElementById('emailAuthForm')?.addEventListener('submit', handleEmailPasswordSubmit);
+  document.getElementById('authPasswordInput')?.addEventListener('input', () => setAuthInlineError(''));
   setEmailAuthMode(authMode);
   hideManualSyncButtons();
 
@@ -543,11 +785,25 @@ async function initAuthAndCloudSync() {
 let memoryFallbackState = null;
 
 function getDefaultState() {
-  const defaultExam = new Date(Date.now() + 25 * 24 * 60 * 60 * 1000).toISOString().split('T')[0];
+  const now = new Date();
+  const future = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 25);
+  const y = future.getFullYear();
+  const m = String(future.getMonth() + 1).padStart(2, '0');
+  const d = String(future.getDate()).padStart(2, '0');
+  const defaultExam = `${y}-${m}-${d}`;
+
   return {
     onboarded: false,
     profile: { name: '', examDate: defaultExam, plan: 'month', avatar: '' },
     appearance: { mode: 'dark', accent: DEFAULT_ACCENT_COLOR },
+    customPlan: {
+      active: false,
+      title: 'خطتي المخصصة',
+      days: 14,
+      curriculumPerDay: ['grammar', 'reading', 'listening'],
+      dailyTasks: {},
+      daySelections: {}
+    },
     completedLessons: [],
     completedQuizzes: [],
     listenedLessons: [],
@@ -623,17 +879,119 @@ function generateVerificationCode() {
 }
 
 /* =====================================================================
-   الثيم: ألوان مبنية من لون المنصة (#375b9a) + أزرار مسطحة + فيد خلفية
+   تحديث تاريخ الاختبار والمؤقت والخطط والواجهة بشكل فوري وموحد
+===================================================================== */
+function syncAllExamDateInputs(dateStr) {
+  ['examDateInput', 'profileExamDateInput', 'settingsDateInput'].forEach(id => {
+    const el = document.getElementById(id);
+    if (el && document.activeElement !== el && dateStr) {
+      el.value = dateStr;
+    }
+  });
+}
+
+function refreshExamCountdownAndWidgets(dateStr) {
+  const cleanDate = dateStr || state.profile?.examDate || '';
+  const days = calcDaysRemaining(cleanDate);
+
+  const numEl = document.getElementById('daysRemainingNum');
+  const lblEl = document.getElementById('daysRemainingLabel');
+  const mobBadge = document.getElementById('mobileDaysBadge');
+  const examCaption = document.getElementById('examDateCaption');
+  const sidebarDate = document.getElementById('sidebarExamDate');
+  const topCountdownEl = document.getElementById('topbarExamCountdown') || document.getElementById('examCountdownBadge');
+
+  let badgeText = 'غير محدد';
+  if (!cleanDate) {
+    if (numEl) numEl.textContent = '—';
+    if (lblEl) lblEl.textContent = 'حدد تاريخ الاختبار';
+    if (mobBadge) mobBadge.textContent = 'حدد موعد الاختبار';
+    badgeText = 'حدد موعد الاختبار';
+  } else if (days > 0) {
+    if (numEl) numEl.textContent = days;
+    if (lblEl) lblEl.textContent = days === 1 ? 'يوم متبقٍ' : 'أيام متبقية';
+    if (mobBadge) mobBadge.textContent = `باقي ${days} ${days === 1 ? 'يوم' : 'أيام'}`;
+    badgeText = `باقي ${days} ${days === 1 ? 'يوم' : 'أيام'}`;
+  } else if (days === 0) {
+    if (numEl) numEl.textContent = 'اليوم';
+    if (lblEl) lblEl.textContent = 'موعد الاختبار';
+    if (mobBadge) mobBadge.textContent = 'الاختبار اليوم';
+    badgeText = 'الاختبار اليوم';
+  } else {
+    const passed = Math.abs(days);
+    if (numEl) numEl.textContent = passed;
+    if (lblEl) lblEl.textContent = passed === 1 ? 'يوم مضى على التاريخ المحدد' : 'أيام مضت على التاريخ المحدد';
+    if (mobBadge) mobBadge.textContent = `مضى ${passed} ${passed === 1 ? 'يوم' : 'أيام'}`;
+    badgeText = `مضى ${passed} ${passed === 1 ? 'يوم' : 'أيام'}`;
+  }
+
+  if (topCountdownEl) {
+    topCountdownEl.textContent = badgeText;
+  }
+  if (examCaption) {
+    examCaption.textContent = `تاريخ الاختبار: ${cleanDate || 'غير محدد'}`;
+  }
+  if (sidebarDate) {
+    sidebarDate.textContent = cleanDate || 'غير محدد';
+  }
+
+  document.querySelectorAll('[data-exam-date-display]').forEach(el => {
+    el.textContent = cleanDate || 'غير محدد';
+  });
+  document.querySelectorAll('[data-exam-days-display]').forEach(el => {
+    el.textContent = cleanDate ? String(Math.max(0, days)) : '—';
+  });
+}
+
+function applyExamDateChange(newDateStr, options = {}) {
+  const cleanDate = String(newDateStr || '').trim();
+  if (!cleanDate) return false;
+
+  state.profile = {
+    ...(state.profile || {}),
+    examDate: cleanDate
+  };
+
+  if (options.planKey) {
+    state.profile.plan = options.planKey;
+    applyPlanToUnitsAndSections(options.planKey);
+  }
+  if (typeof options.name === 'string' && options.name.trim()) {
+    state.profile.name = options.name.trim();
+  }
+
+  saveState();
+  syncAllExamDateInputs(cleanDate);
+  refreshExamCountdownAndWidgets(cleanDate);
+
+  if (options.rerenderAll !== false) {
+    renderAll();
+  } else {
+    renderDashboard();
+    if (activeNav === 'plans' && typeof renderPlansSection === 'function') {
+      renderPlansSection();
+    } else if (activeNav === 'plan' && typeof renderPlanSection === 'function') {
+      renderPlanSection();
+    } else if (activeNav === 'profile' && typeof renderProfileSection === 'function') {
+      renderProfileSection();
+    }
+  }
+
+  return true;
+}
+
+/* =====================================================================
+   الثيم: ألوان مبنية من اللون المختار (#4347b6 افتراضياً) + دعم الأبيض والأسود
 ===================================================================== */
 function isDarkThemeActive() {
   return state.appearance.mode !== 'light';
 }
 
 function hexToRgb(hex) {
-  const clean = (hex || DEFAULT_ACCENT_COLOR).replace('#', '');
+  const clean = String(hex || DEFAULT_ACCENT_COLOR).replace('#', '').trim();
   const full = clean.length === 3 ? clean.split('').map(c => c + c).join('') : clean.padEnd(6, '0').slice(0, 6);
   const num = parseInt(full, 16);
-  if (Number.isNaN(num)) return { r: 55, g: 91, b: 154 };
+  if (Number.isNaN(num)) return { r: 67, g: 71, b: 182 };
   return { r: (num >> 16) & 255, g: (num >> 8) & 255, b: num & 255 };
 }
 
@@ -675,64 +1033,128 @@ function hsla(h, s, l, a) {
 
 function getPalette() {
   const dark = isDarkThemeActive();
-  const hsl = hexToHsl(state.appearance.accent);
-  const h = hsl.h;
-  const sat = Math.max(45, Math.min(hsl.s + 10, 72));
+  const rawHex = String(state.appearance.accent || DEFAULT_ACCENT_COLOR).trim();
+  const hsl = hexToHsl(rawHex);
+  const h = Math.round(hsl.h);
+  const isNeutral = hsl.s < 8;
+
+  if (isNeutral) {
+    if (dark) {
+      return {
+        dark: true,
+        h: 0,
+        sat: 0,
+        accent: '#e2e8f0',
+        accentHover: '#f8fafc',
+        text: '#f1f5f9',
+        onAccent: '#090d16',
+        textSecondary: '#cbd5e1',
+        textMuted: '#94a3b8',
+        border: 'rgba(148, 163, 184, 0.22)',
+        bgSolid: '#090b0f',
+        pageGlow:
+          'radial-gradient(900px 520px at 85% -10%, rgba(255, 255, 255, 0.08), transparent 62%), ' +
+          'linear-gradient(180deg, #111318 0%, #090b0f 100%)',
+        sidebarBg: '#0c0e13',
+        cardBg: '#13161d',
+        subtleBg: '#191d26',
+        priBg: '#e2e8f0',
+        priHover: '#ffffff',
+        secBg: 'rgba(255, 255, 255, 0.06)',
+        secHover: 'rgba(255, 255, 255, 0.12)',
+        secText: '#f1f5f9',
+        soft: 'rgba(255, 255, 255, 0.10)',
+        softBorder: 'rgba(255, 255, 255, 0.28)'
+      };
+    }
+
+    return {
+      dark: false,
+      h: 0,
+      sat: 0,
+      accent: '#18181b',
+      accentHover: '#27272a',
+      text: '#18181b',
+      onAccent: '#ffffff',
+      textSecondary: '#3f3f46',
+      textMuted: '#71717a',
+      border: 'rgba(24, 24, 27, 0.16)',
+      bgSolid: '#f4f4f5',
+      pageGlow:
+        'radial-gradient(900px 520px at 85% -10%, rgba(24, 24, 27, 0.08), transparent 62%), ' +
+        'linear-gradient(180deg, #fafafa 0%, #f4f4f5 100%)',
+      sidebarBg: '#ffffff',
+      cardBg: '#ffffff',
+      subtleBg: '#f4f4f5',
+      priBg: '#18181b',
+      priHover: '#27272a',
+      secBg: 'rgba(24, 24, 27, 0.05)',
+      secHover: 'rgba(24, 24, 27, 0.10)',
+      secText: '#18181b',
+      soft: 'rgba(24, 24, 27, 0.08)',
+      softBorder: 'rgba(24, 24, 27, 0.25)'
+    };
+  }
+
+  const sat = Math.max(45, Math.min(hsl.s, 92));
+  const pickedL = Math.max(32, Math.min(hsl.l, 62));
 
   if (dark) {
     return {
       dark: true,
-      h: h,
-      accent: hslToHex(h, sat, 50),
-      accentHover: hslToHex(h, sat, 56),
-      text: hslToHex(h, 85, 74),
+      h,
+      sat,
+      accent: hslToHex(h, sat, pickedL),
+      accentHover: hslToHex(h, sat, Math.min(pickedL + 7, 70)),
+      text: hslToHex(h, Math.min(sat + 10, 95), 76),
       onAccent: '#ffffff',
-      textSecondary: hslToHex(h, 25, 78),
-      textMuted: hslToHex(h, 18, 62),
-      border: hsla(h, 30, 40, 0.20),
-      bgSolid: hsla(h, 42, 6),
+      textSecondary: hslToHex(h, 22, 82),
+      textMuted: hslToHex(h, 16, 64),
+      border: hsla(h, Math.min(sat, 55), 48, 0.28),
+      bgSolid: hsla(h, Math.min(sat, 48), 7),
       pageGlow:
-        'radial-gradient(900px 520px at 85% -10%, ' + hsla(h, 75, 38, 0.30) + ', transparent 62%), ' +
-        'radial-gradient(760px 520px at 0% 0%, ' + hsla(h + 25, 65, 32, 0.16) + ', transparent 60%), ' +
-        'linear-gradient(180deg, ' + hsla(h, 42, 10) + ' 0%, ' + hsla(h, 42, 5) + ' 100%)',
-      sidebarBg: hsla(h, 40, 7),
-      cardBg: hsla(h, 32, 10),
-      subtleBg: hsla(h, 30, 13),
-      priBg: hslToHex(h, sat - 8, 40),
-      priHover: hslToHex(h, sat - 8, 45),
-      secBg: hsla(h, 40, 60, 0.07),
-      secHover: hsla(h, 40, 60, 0.13),
-      secText: hslToHex(h, 45, 90),
-      soft: hsla(h, 60, 50, 0.16),
-      softBorder: hsla(h, 70, 62, 0.35)
+        'radial-gradient(960px 560px at 85% -10%, ' + hsla(h, sat, 45, 0.42) + ', transparent 64%), ' +
+        'radial-gradient(760px 520px at 0% 10%, ' + hsla(h, sat, 36, 0.26) + ', transparent 62%), ' +
+        'linear-gradient(180deg, ' + hsla(h, Math.min(sat, 45), 11) + ' 0%, ' + hsla(h, Math.min(sat, 45), 6) + ' 100%)',
+      sidebarBg: hsla(h, Math.min(sat, 44), 8),
+      cardBg: hsla(h, Math.min(sat, 36), 11),
+      subtleBg: hsla(h, Math.min(sat, 34), 15),
+      priBg: hslToHex(h, sat, pickedL),
+      priHover: hslToHex(h, sat, Math.min(pickedL + 7, 70)),
+      secBg: hsla(h, sat, 55, 0.11),
+      secHover: hsla(h, sat, 55, 0.19),
+      secText: hslToHex(h, 45, 92),
+      soft: hsla(h, sat, 52, 0.22),
+      softBorder: hsla(h, sat, 62, 0.45)
     };
   }
 
   return {
     dark: false,
-    h: h,
-    accent: hslToHex(h, sat, 42),
-    accentHover: hslToHex(h, sat, 36),
-    text: hslToHex(h, 70, 30),
+    h,
+    sat,
+    accent: hslToHex(h, sat, Math.min(pickedL, 48)),
+    accentHover: hslToHex(h, sat, Math.max(pickedL - 6, 28)),
+    text: hslToHex(h, sat, 32),
     onAccent: '#ffffff',
-    textSecondary: hslToHex(h, 25, 28),
-    textMuted: hslToHex(h, 15, 42),
-    border: hsla(h, 30, 40, 0.18),
-    bgSolid: hsla(h, 40, 96),
+    textSecondary: hslToHex(h, 24, 26),
+    textMuted: hslToHex(h, 16, 44),
+    border: hsla(h, Math.min(sat, 50), 42, 0.24),
+    bgSolid: hsla(h, Math.min(sat, 45), 96),
     pageGlow:
-      'radial-gradient(900px 520px at 85% -10%, ' + hsla(h, 80, 82, 0.55) + ', transparent 62%), ' +
-      'radial-gradient(760px 520px at 0% 0%, ' + hsla(h + 25, 70, 88, 0.50) + ', transparent 60%), ' +
-      'linear-gradient(180deg, ' + hsla(h, 40, 97) + ' 0%, ' + hsla(h, 30, 94) + ' 100%)',
-    sidebarBg: hsla(h, 40, 98),
+      'radial-gradient(960px 560px at 85% -10%, ' + hsla(h, sat, 76, 0.65) + ', transparent 64%), ' +
+      'radial-gradient(760px 520px at 0% 10%, ' + hsla(h, sat, 82, 0.55) + ', transparent 62%), ' +
+      'linear-gradient(180deg, ' + hsla(h, Math.min(sat, 45), 98) + ' 0%, ' + hsla(h, Math.min(sat, 38), 94) + ' 100%)',
+    sidebarBg: hsla(h, Math.min(sat, 40), 99),
     cardBg: '#ffffff',
-    subtleBg: hsla(h, 40, 96),
-    priBg: hslToHex(h, sat - 8, 42),
-    priHover: hslToHex(h, sat - 8, 37),
-    secBg: hsla(h, 40, 40, 0.06),
-    secHover: hsla(h, 40, 40, 0.11),
-    secText: hslToHex(h, 50, 22),
-    soft: hsla(h, 60, 45, 0.10),
-    softBorder: hsla(h, 60, 45, 0.30)
+    subtleBg: hsla(h, Math.min(sat, 42), 95),
+    priBg: hslToHex(h, sat, Math.min(pickedL, 48)),
+    priHover: hslToHex(h, sat, Math.max(pickedL - 6, 28)),
+    secBg: hsla(h, sat, 45, 0.08),
+    secHover: hsla(h, sat, 45, 0.15),
+    secText: hslToHex(h, Math.min(sat, 55), 24),
+    soft: hsla(h, sat, 48, 0.14),
+    softBorder: hsla(h, sat, 45, 0.38)
   };
 }
 
@@ -741,6 +1163,21 @@ function injectThemeStyles() {
   const style = document.createElement('style');
   style.id = 'platformThemeStyles';
   style.textContent = `
+    @keyframes softSectionFadeIn {
+      from {
+        opacity: 0;
+        transform: translateY(4px);
+      }
+      to {
+        opacity: 1;
+        transform: translateY(0);
+      }
+    }
+
+    .soft-section-fade {
+      animation: softSectionFadeIn 0.2s ease-out both;
+    }
+
     html, body { background-color: var(--bg-solid, #080d17) !important; background-image: none !important; max-width: 100%; overflow-x: hidden; }
     body::before {
       content: ''; position: fixed; inset: 0; z-index: 0;
@@ -773,6 +1210,24 @@ function injectThemeStyles() {
     #sidebar, aside {
       background: var(--sidebar-bg) !important;
       border-color: var(--ui-border) !important;
+      overflow-x: hidden !important;
+    }
+    #sidebar nav {
+      display: flex !important;
+      flex-direction: column !important;
+      gap: 6px !important;
+      width: 100% !important;
+      max-width: 100% !important;
+      overflow-x: hidden !important;
+    }
+    #sidebar .nav-btn {
+      width: 100% !important;
+      max-width: 100% !important;
+      min-width: 0 !important;
+      overflow: hidden !important;
+      white-space: nowrap !important;
+      flex-wrap: nowrap !important;
+      box-sizing: border-box !important;
     }
 
     .surface-card:not([data-completed-lesson="1"]) {
@@ -797,7 +1252,7 @@ function injectThemeStyles() {
 
     .accent-btn {
       background-color: var(--pri-bg) !important;
-      color: #fff !important;
+      color: var(--on-accent, #ffffff) !important;
       border: 1px solid transparent !important;
     }
     .accent-btn:hover:not(:disabled) { background-color: var(--pri-hover) !important; }
@@ -840,6 +1295,13 @@ function injectThemeStyles() {
   document.head.appendChild(style);
 }
 
+function triggerSoftFade(el) {
+  if (!el) return;
+  el.classList.remove('soft-section-fade');
+  void el.offsetWidth;
+  el.classList.add('soft-section-fade');
+}
+
 function applySectionFade() {
   injectThemeStyles();
 
@@ -880,15 +1342,40 @@ function applyAppearance() {
   root.setProperty('--accent', p.accent);
   root.setProperty('--accent-hover', p.accentHover);
   root.setProperty('--accent-text', p.text);
-  root.setProperty('--accent-soft', hsla(p.h, 60, p.dark ? 50 : 45, p.dark ? 0.18 : 0.10));
-  root.setProperty('--accent-border', hsla(p.h, 70, p.dark ? 62 : 45, p.dark ? 0.45 : 0.30));
+  root.setProperty('--accent-soft', p.soft);
+  root.setProperty('--accent-border', p.softBorder);
   root.setProperty('--on-accent', p.onAccent);
   root.setProperty('--text-secondary', p.textSecondary);
   root.setProperty('--text-muted', p.textMuted);
   root.setProperty('--border-color', p.border);
 
+  let dynamicOverride = document.getElementById('dynamicAccentOverrideStyle');
+  if (!dynamicOverride) {
+    dynamicOverride = document.createElement('style');
+    dynamicOverride.id = 'dynamicAccentOverrideStyle';
+    document.head.appendChild(dynamicOverride);
+  }
+  dynamicOverride.textContent = `
+    .accent-btn {
+      background-color: ${p.priBg} !important;
+      color: ${p.onAccent} !important;
+    }
+    .accent-btn:hover:not(:disabled) {
+      background-color: ${p.priHover} !important;
+    }
+    .accent-badge {
+      background-color: ${p.soft} !important;
+      color: ${p.text} !important;
+      border: 1px solid ${p.softBorder} !important;
+    }
+  `;
+
+  lastThemeKey = '';
   applySectionFade();
   renderSettingsUI();
+  if (activeNav === 'hassani' && typeof window.renderHassaniModelsSection === 'function') {
+    window.renderHassaniModelsSection(false);
+  }
 }
 
 function scheduleAppearanceUpdate() {
@@ -908,72 +1395,117 @@ function setThemeMode(mode) {
 }
 
 function setAccentColor(hex) {
-  if (!hex || state.appearance.accent === hex) return;
-  state.appearance.accent = hex;
+  if (!hex || typeof hex !== 'string') return;
+  const clean = hex.trim();
+  if (!/^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(clean)) return;
+
+  state.appearance.accent = clean;
+  lastThemeKey = '';
   saveState();
-  scheduleAppearanceUpdate();
+  applyAppearance();
+}
+
+function resetAccentColorToDefault() {
+  state.appearance.accent = DEFAULT_ACCENT_COLOR;
+  lastThemeKey = '';
+  saveState();
+  applyAppearance();
+  showToast('تمت إعادة اللون الافتراضي للمنصة.');
 }
 
 /* =====================================================================
-   التنقل والقوائم (نماذج الحساني + الاختبارات المحاكية + روابط تهمك + الإعدادات)
+   بنية البيانات المركزية: النماذج + مصادر القنوات + المحاكاة + الإحصائيات
 ===================================================================== */
-const CLEAN_SIDEBAR_ORDER = [
-  'dashboard',
-  'plan',
-  'hassani',
-  'mocks',
-  'links',
-  'mistakes',
-  'profile',
-  'settings'
-];
+const CENTRAL_MODELS_BANK = {
+  grammar: [],
+  reading: [],
+  listening: []
+};
 
-let isOrderingSidebar = false;
-
-function orderSidebarCleanly(navContainer) {
-  if (isOrderingSidebar) return;
-  const sampleBtn = document.querySelector('.nav-btn');
-  const nav = navContainer || (sampleBtn ? sampleBtn.parentElement : null);
-  if (!nav) return;
-
-  isOrderingSidebar = true;
-  try {
-    const existingButtons = Array.from(nav.querySelectorAll('.nav-btn'));
-    const byKey = new Map();
-    existingButtons.forEach(btn => {
-      const k = btn.dataset.nav;
-      if (k && !byKey.has(k)) {
-        byKey.set(k, btn);
-      }
+function registerCentralModelItem(item) {
+  if (!item || !item.section) return;
+  const sec = item.section;
+  if (!CENTRAL_MODELS_BANK[sec]) CENTRAL_MODELS_BANK[sec] = [];
+  if (!CENTRAL_MODELS_BANK[sec].some(existing => existing.id === item.id)) {
+    CENTRAL_MODELS_BANK[sec].push({
+      ...item,
+      source: item.source || 'تجميعات ستيب الحساني',
+      isFrequent: Boolean(item.isFrequent)
     });
-
-    const targetList = [];
-    CLEAN_SIDEBAR_ORDER.forEach(k => {
-      if (byKey.has(k)) {
-        targetList.push(byKey.get(k));
-        byKey.delete(k);
-      }
-    });
-    existingButtons.forEach(btn => {
-      if (byKey.has(btn.dataset.nav)) {
-        targetList.push(byKey.get(btn.dataset.nav));
-        byKey.delete(btn.dataset.nav);
-      }
-    });
-
-    const needsReorder =
-      existingButtons.length !== targetList.length ||
-      targetList.some((btn, i) => existingButtons[i] !== btn);
-
-    if (needsReorder) {
-      const frag = document.createDocumentFragment();
-      targetList.forEach(btn => frag.appendChild(btn));
-      nav.appendChild(frag);
-    }
-  } finally {
-    isOrderingSidebar = false;
   }
 }
+
+function getAllCentralQuestions(sectionFilter = null) {
+  const sections = sectionFilter ? [sectionFilter] : ['grammar', 'reading', 'listening'];
+  const collected = [];
+
+  sections.forEach(sec => {
+    const models = CENTRAL_MODELS_BANK[sec] || [];
+    models.forEach(model => {
+      const qs = Array.isArray(model.questions) ? model.questions : [];
+      qs.forEach(q => {
+        collected.push({
+          ...q,
+          section: q.section || sec,
+          modelId: model.id,
+          modelTitle: model.title,
+          source: q.source || model.source || 'مصدر النموذج',
+          isFrequent: Boolean(q.isFrequent ?? model.isFrequent)
+        });
+      });
+    });
+  });
+
+  return collected;
+}
+
+function pickRandomSample(pool, count) {
+  const copy = [...pool];
+  for (let i = copy.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [copy[i], copy[j]] = [copy[j], copy[i]];
+  }
+  return copy.slice(0, Math.max(0, count));
+}
+
+function generateBalancedMockQuestions(totalCount = 20, frequentRatio = 0.4, sectionFilter = null) {
+  const allQs = getAllCentralQuestions(sectionFilter);
+  if (!allQs.length) return [];
+
+  const frequentPool = allQs.filter(q => q.isFrequent);
+  const regularPool = allQs.filter(q => !q.isFrequent);
+
+  const targetFrequent = Math.round(totalCount * frequentRatio);
+  const targetRegular = Math.max(0, totalCount - targetFrequent);
+
+  let chosen = [
+    ...pickRandomSample(frequentPool, targetFrequent),
+    ...pickRandomSample(regularPool, targetRegular)
+  ];
+
+  if (chosen.length < totalCount) {
+    const usedIds = new Set(chosen.map(item => item.id));
+    const leftovers = allQs.filter(item => !usedIds.has(item.id));
+    chosen = [...chosen, ...pickRandomSample(leftovers, totalCount - chosen.length)];
+  }
+
+  return pickRandomSample(chosen, chosen.length);
+}
+
+function buildPublicStatsSummary(records = []) {
+  return records.map(rec => ({
+    displayName: rec.displayName || 'متدرب',
+    plan: rec.plan || 'month',
+    completedLessonsCount: Number(rec.completedLessonsCount) || 0,
+    completedQuizzesCount: Number(rec.completedQuizzesCount) || 0,
+    updatedAt: rec.updatedAt || null
+  }));
+}
+
+/* =====================================================================
+   التنقل والقوائم (الخطط فوق الإعدادات + إظهار اسم نماذج الحساني + فتح مباشر)
+===================================================================== */
+let isOrderingSidebar = false;
 
 function showToast(msg) {
   const toast = document.getElementById('toast');
@@ -1090,6 +1622,9 @@ function syncScreens(options = {}) {
   const mainApp = document.getElementById('mainApp');
   if (!onboarding || !mainApp) return;
 
+  syncAllExamDateInputs(state.profile?.examDate || '');
+  refreshExamCountdownAndWidgets(state.profile?.examDate || '');
+
   if (!state.onboarded || forceAuthGateScreen) {
     onboarding.classList.remove('hidden');
     mainApp.classList.add('hidden');
@@ -1114,6 +1649,31 @@ function syncScreens(options = {}) {
   }
 }
 
+/* الأيقونة المطابقة للصورة المرفقة (طبقات متدرجة من الأسفل للأعلى) */
+const HASSANI_STACK_ICON_SVG = `
+  <svg data-hassani-stack-icon="1" class="w-4 h-4 shrink-0" style="color: var(--text-secondary);" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true">
+    <path d="M9.5 5h5l1.2 3.2H8.3L9.5 5z" />
+    <path d="M7.2 9.5h9.6l1.3 3.4H5.9l1.3-3.4z" />
+    <rect x="4" y="14" width="16" height="5.5" rx="1.6" />
+  </svg>
+`;
+
+const HASSANI_HEADER_BADGE_ICON_SVG = `
+  <span data-hassani-icon="1" class="inline-flex items-center justify-center w-9 h-9 rounded-xl shrink-0 accent-badge">
+    <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M9.5 5h5l1.2 3.2H8.3L9.5 5z" />
+      <path d="M7.2 9.5h9.6l1.3 3.4H5.9l1.3-3.4z" />
+      <rect x="4" y="14" width="16" height="5.5" rx="1.6" />
+    </svg>
+  </span>
+`;
+
+const CALENDAR_PLAN_ICON_SVG = `
+  <svg data-plans-icon="1" class="w-4 h-4 shrink-0" style="color: var(--text-secondary);" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">
+    <path stroke-linecap="round" stroke-linejoin="round" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z" />
+  </svg>
+`;
+
 const LINK_SECTION_ICON_SVG = `
   <svg data-links-icon="1" class="w-4 h-4 shrink-0" style="color: var(--text-secondary);" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">
     <path stroke-linecap="round" stroke-linejoin="round" d="M13.828 10.172a4 4 0 00-5.656 0l-4 4a4 4 0 105.656 5.656l1.102-1.101m-.758-4.899a4 4 0 005.656 0l4-4a4 4 0 00-5.656-5.656l-1.1 1.1" />
@@ -1126,11 +1686,37 @@ const MOCK_SECTION_ICON_SVG = `
   </svg>
 `;
 
-const HASSANI_SECTION_ICON_SVG = `
-  <svg data-hassani-icon="1" class="w-4 h-4 shrink-0" style="color: var(--text-secondary);" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">
+const PDF_ACTION_ICON_SVG = `
+  <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">
+    <path stroke-linecap="round" stroke-linejoin="round" d="M7 21h10a2 2 0 002-2V9.414a1 1 0 00-.293-.707l-5.414-5.414A1 1 0 0012.586 3H7a2 2 0 00-2 2v14a2 2 0 002 2z" />
+  </svg>
+`;
+
+const QUIZ_ACTION_ICON_SVG = `
+  <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">
+    <path stroke-linecap="round" stroke-linejoin="round" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4" />
+  </svg>
+`;
+
+const FULL_MODELS_ICON_SVG = `
+  <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">
     <path stroke-linecap="round" stroke-linejoin="round" d="M19 11H5m14 0a2 2 0 012 2v6a2 2 0 01-2 2H5a2 2 0 01-2-2v-6a2 2 0 012-2m14 0V9a2 2 0 00-2-2M5 11V9a2 2 0 012-2m0 0V5a2 2 0 012-2h6a2 2 0 012 2v2M7 7h10" />
   </svg>
 `;
+
+const FREQUENT_STAR_ICON_SVG = `
+  <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">
+    <path stroke-linecap="round" stroke-linejoin="round" d="M11.049 2.927c.3-.921 1.603-.921 1.902 0l1.519 4.674a1 1 0 00.95.69h4.915c.969 0 1.371 1.24.588 1.81l-3.976 2.888a1 1 0 00-.363 1.118l1.518 4.674c.3.922-.755 1.688-1.538 1.118l-3.976-2.888a1 1 0 00-1.176 0l-3.976 2.888c-.783.57-1.838-.197-1.538-1.118l1.518-4.674a1 1 0 00-.363-1.118l-3.976-2.888c-.784-.57-.38-1.81.588-1.81h4.914a1 1 0 00.951-.69l1.519-4.674z" />
+  </svg>
+`;
+
+function getNavIconHtmlForKey(key) {
+  if (key === 'plans') return CALENDAR_PLAN_ICON_SVG;
+  if (key === 'hassani') return HASSANI_STACK_ICON_SVG;
+  if (key === 'mocks') return MOCK_SECTION_ICON_SVG;
+  if (key === 'links') return LINK_SECTION_ICON_SVG;
+  return '';
+}
 
 function getViewsParentContainer() {
   const dash = document.getElementById('view-dashboard');
@@ -1140,6 +1726,20 @@ function getViewsParentContainer() {
 function ensureExtraViewsExist() {
   const parent = getViewsParentContainer();
   if (!parent) return;
+
+  if (!document.getElementById('view-plans')) {
+    const plansSection = document.createElement('section');
+    plansSection.id = 'view-plans';
+    plansSection.className = 'hidden space-y-6';
+    parent.appendChild(plansSection);
+  }
+
+  if (!document.getElementById('view-hassani')) {
+    const hassaniSection = document.createElement('section');
+    hassaniSection.id = 'view-hassani';
+    hassaniSection.className = 'hidden space-y-6';
+    parent.appendChild(hassaniSection);
+  }
 
   if (!document.getElementById('view-mocks')) {
     const mocksSection = document.createElement('section');
@@ -1186,7 +1786,7 @@ function ensureExtraViewsExist() {
         </div>
         <div class="space-y-1">
           <h2 class="text-xl font-bold">روابط تهمك</h2>
-          <p class="text-xs sm:text-sm" style="color: var(--text-muted);">مجموعات وقنوات وقنوات تواصل مفيدة لاختبار ستيب.</p>
+          <p class="text-xs sm:text-sm" style="color: var(--text-muted);">مجموعات وقنوات مفيدة لاختبار ستيب.</p>
         </div>
       </div>
       <div id="importantLinksGrid" class="grid grid-cols-1 md:grid-cols-2 gap-4"></div>
@@ -1195,107 +1795,131 @@ function ensureExtraViewsExist() {
   }
 }
 
-function positionLinksAboveSettings(navContainer) {
-  orderSidebarCleanly(navContainer);
+function repairSidebarOnce() {
+  if (isOrderingSidebar) return;
+  const sidebar = document.getElementById('sidebar');
+  if (sidebar) {
+    sidebar.style.overflowX = 'hidden';
+    sidebar.style.maxWidth = '17rem';
+  }
+
+  const nav = document.querySelector('#sidebar nav') || document.querySelector('.nav-btn')?.parentElement;
+  if (!nav) return;
+
+  isOrderingSidebar = true;
+  try {
+    nav.style.display = 'flex';
+    nav.style.flexDirection = 'column';
+    nav.style.gap = '6px';
+    nav.style.width = '100%';
+    nav.style.maxWidth = '100%';
+    nav.style.overflowX = 'hidden';
+
+    const requiredItems = [
+      { key: 'dashboard', label: 'الرئيسية' },
+      { key: 'plan', label: 'الخطة والوحدات' },
+      { key: 'hassani', label: 'نماذج الحساني' },
+      { key: 'mocks', label: 'اختبارات محاكية' },
+      { key: 'links', label: 'روابط تهمك' },
+      { key: 'mistakes', label: 'بنك الأخطاء' },
+      { key: 'profile', label: 'الصفحة الشخصية' },
+      { key: 'plans', label: 'الخطط' },
+      { key: 'settings', label: 'الإعدادات' }
+    ];
+
+    const allBtns = Array.from(nav.querySelectorAll('.nav-btn'));
+    const keptByKey = new Map();
+
+    allBtns.forEach(btn => {
+      const rawText = (btn.textContent || '').replace(/\s+/g, ' ').trim();
+      let key = btn.dataset.nav;
+
+      if (!key) {
+        if (rawText.includes('الرئيسية')) key = 'dashboard';
+        else if (rawText.includes('الخطة والوحدات')) key = 'plan';
+        else if (rawText === 'الخطط') key = 'plans';
+        else if (rawText.includes('الحساني')) key = 'hassani';
+        else if (rawText.includes('محاكية')) key = 'mocks';
+        else if (rawText.includes('روابط')) key = 'links';
+        else if (rawText.includes('الأخطاء')) key = 'mistakes';
+        else if (rawText.includes('الشخصية')) key = 'profile';
+        else if (rawText.includes('الإعدادات')) key = 'settings';
+      }
+
+      if (!key || keptByKey.has(key)) {
+        btn.remove();
+        return;
+      }
+
+      btn.dataset.nav = key;
+      keptByKey.set(key, btn);
+    });
+
+    const sampleClass =
+      keptByKey.get('dashboard')?.className.replace('nav-item-active', '').trim() ||
+      'nav-btn w-full flex items-center gap-3 px-3.5 py-3 rounded-xl text-sm text-right cursor-pointer transition';
+
+    const orderedElements = [];
+
+    requiredItems.forEach(item => {
+      let btn = keptByKey.get(item.key);
+      const iconHtml = getNavIconHtmlForKey(item.key);
+
+      if (!btn || item.key === 'hassani' || item.key === 'plans') {
+        if (!btn) {
+          btn = document.createElement('button');
+          btn.type = 'button';
+          btn.dataset.nav = item.key;
+        }
+        btn.className = sampleClass;
+        btn.innerHTML = `
+          <span class="inline-flex items-center justify-center shrink-0">${iconHtml}</span>
+          <span class="truncate min-w-0">${item.label}</span>
+        `;
+      } else {
+        if (iconHtml) {
+          const hasIcon = btn.querySelector('[data-plans-icon], [data-hassani-stack-icon], [data-mocks-icon], [data-links-icon]');
+          if (!hasIcon) {
+            const iconSpan = document.createElement('span');
+            iconSpan.className = 'inline-flex items-center justify-center shrink-0';
+            iconSpan.innerHTML = iconHtml;
+            btn.prepend(iconSpan);
+          }
+        }
+      }
+
+      btn.classList.remove('flex-wrap', 'w-max', 'w-fit', 'inline-flex');
+      btn.classList.add('w-full', 'min-w-0', 'max-w-full', 'overflow-hidden', 'shrink-0');
+      btn.style.width = '100%';
+      btn.style.maxWidth = '100%';
+      btn.style.minWidth = '0';
+      btn.style.whiteSpace = 'nowrap';
+      btn.style.overflow = 'hidden';
+
+      btn.onclick = (e) => {
+        e.preventDefault();
+        navigateTo(item.key);
+      };
+
+      orderedElements.push(btn);
+    });
+
+    nav.replaceChildren(...orderedElements);
+  } finally {
+    isOrderingSidebar = false;
+  }
 }
 
 function ensureExtraNavButtonsExist() {
-  const sampleBtn = document.querySelector('.nav-btn');
-  const navContainer = sampleBtn?.parentElement;
-  const baseBtnClass = sampleBtn
-    ? `${sampleBtn.className.replace('nav-item-active', '').trim()} flex items-center gap-3 py-3 px-4`
-    : 'nav-btn w-full text-right py-3 px-4 rounded-xl text-sm font-semibold flex items-center gap-3 cursor-pointer';
+  repairSidebarOnce();
+}
 
-  let hassaniBtn = document.querySelector('.nav-btn[data-nav="hassani"]');
-  if (!hassaniBtn) {
-    hassaniBtn = Array.from(document.querySelectorAll('.nav-btn')).find(btn => {
-      const txt = (btn.textContent || '').trim();
-      return txt.includes('نماذج الحساني') || txt === 'الحساني';
-    });
-    if (hassaniBtn && !hassaniBtn.dataset.nav) {
-      hassaniBtn.dataset.nav = 'hassani';
-    }
-  }
-  if (!hassaniBtn && navContainer) {
-    hassaniBtn = document.createElement('button');
-    hassaniBtn.type = 'button';
-    hassaniBtn.dataset.nav = 'hassani';
-    hassaniBtn.className = baseBtnClass;
-    hassaniBtn.innerHTML = `
-      ${HASSANI_SECTION_ICON_SVG}
-      <span>نماذج الحساني</span>
-    `;
-    navContainer.appendChild(hassaniBtn);
-  } else if (hassaniBtn) {
-    const labelSpan = hassaniBtn.querySelector('span');
-    if (labelSpan) {
-      labelSpan.textContent = 'نماذج الحساني';
-    } else {
-      hassaniBtn.innerHTML = `${HASSANI_SECTION_ICON_SVG}<span>نماذج الحساني</span>`;
-    }
-    if (!hassaniBtn.querySelector('svg')) {
-      hassaniBtn.insertAdjacentHTML('afterbegin', HASSANI_SECTION_ICON_SVG);
-    }
-  }
+function orderSidebarCleanly() {
+  repairSidebarOnce();
+}
 
-  let mocksBtn = document.querySelector('.nav-btn[data-nav="mocks"]');
-  if (!mocksBtn) {
-    mocksBtn = Array.from(document.querySelectorAll('.nav-btn')).find(btn =>
-      (btn.textContent || '').includes('اختبارات محاكية')
-    );
-    if (mocksBtn && !mocksBtn.dataset.nav) {
-      mocksBtn.dataset.nav = 'mocks';
-    }
-  }
-
-  if (!mocksBtn && navContainer) {
-    mocksBtn = document.createElement('button');
-    mocksBtn.type = 'button';
-    mocksBtn.dataset.nav = 'mocks';
-    mocksBtn.className = baseBtnClass;
-    mocksBtn.innerHTML = `
-      ${MOCK_SECTION_ICON_SVG}
-      <span>اختبارات محاكية</span>
-    `;
-    navContainer.appendChild(mocksBtn);
-  } else if (mocksBtn && !mocksBtn.querySelector('svg')) {
-    mocksBtn.insertAdjacentHTML('afterbegin', MOCK_SECTION_ICON_SVG);
-  }
-
-  let existingLinksBtn = document.querySelector('.nav-btn[data-nav="links"]');
-  if (!existingLinksBtn) {
-    existingLinksBtn = Array.from(document.querySelectorAll('.nav-btn')).find(btn =>
-      (btn.textContent || '').includes('روابط تهمك')
-    );
-    if (existingLinksBtn && !existingLinksBtn.dataset.nav) {
-      existingLinksBtn.dataset.nav = 'links';
-    }
-  }
-
-  if (existingLinksBtn) {
-    const existingSvg = existingLinksBtn.querySelector('svg');
-    if (existingSvg) {
-      if (!existingSvg.dataset.linksIcon) {
-        existingSvg.outerHTML = LINK_SECTION_ICON_SVG;
-      } else {
-        existingSvg.style.color = 'var(--text-secondary)';
-      }
-    } else {
-      existingLinksBtn.insertAdjacentHTML('afterbegin', LINK_SECTION_ICON_SVG);
-    }
-  } else if (navContainer) {
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.dataset.nav = 'links';
-    btn.className = baseBtnClass;
-    btn.innerHTML = `
-      ${LINK_SECTION_ICON_SVG}
-      <span>روابط تهمك</span>
-    `;
-    navContainer.appendChild(btn);
-  }
-
-  orderSidebarCleanly(navContainer);
+function positionLinksAboveSettings() {
+  repairSidebarOnce();
 }
 
 function navigateTo(view) {
@@ -1304,16 +1928,16 @@ function navigateTo(view) {
   bindTopTitleToDashboard();
   activeNav = view;
 
-  ['dashboard', 'plan', 'mistakes', 'mocks', 'links', 'profile', 'settings', 'hassani'].forEach(v => {
+  const allViews = ['dashboard', 'plan', 'plans', 'mistakes', 'mocks', 'links', 'profile', 'settings', 'hassani'];
+  allViews.forEach(v => {
     const el = document.getElementById(`view-${v}`);
     if (el) {
       const isTarget = v === view;
       el.classList.toggle('hidden', !isTarget);
+      el.style.display = isTarget ? '' : 'none';
       if (isTarget) {
         el.scrollTop = 0;
-        el.classList.remove('view-enter');
-        void el.offsetWidth;
-        el.classList.add('view-enter');
+        triggerSoftFade(el);
       }
     }
   });
@@ -1327,13 +1951,14 @@ function navigateTo(view) {
 
   if (view === 'dashboard') renderDashboard();
   else if (view === 'plan') renderPlanSection();
+  else if (view === 'plans') renderPlansSection();
   else if (view === 'mistakes') renderMistakesSection();
   else if (view === 'mocks') renderMocksSection();
   else if (view === 'links') renderLinksSection();
   else if (view === 'profile') renderProfileSection();
   else if (view === 'settings') renderSettingsUI();
   else if (view === 'hassani' && typeof window.renderHassaniModelsSection === 'function') {
-    window.renderHassaniModelsSection();
+    window.renderHassaniModelsSection(true);
   }
 
   syncAllUserAvatarsEverywhere();
@@ -1359,7 +1984,7 @@ function closeSidebar() {
 }
 
 /* =====================================================================
-   تذييل واحد نظيف بأيقونة التيليجرام والعبارة الجديدة أسفله
+   تذييل واحد نظيف في نهاية الصفحة + حقوق النماذج والشروحات
 ===================================================================== */
 function hideLegacyCreditCardsSafely() {
   const mainApp = document.getElementById('mainApp');
@@ -1444,6 +2069,11 @@ function mountCleanFooterInsideContentArea() {
           <span>[telegram : @iihatem49]</span>
         </a>
       </div>
+
+      <div class="subtle-box rounded-xl px-4 py-3 text-xs font-semibold leading-relaxed space-y-1" style="color: var(--text-secondary);">
+        <div>حقوق النماذج محفوظة لقناة تجميعات ستيب الحساني</div>
+        <div>وحقوق الشروحات محفوظة لقناة اختبار ستيب بدون تعقيد</div>
+      </div>
     </div>
   `;
 
@@ -1486,7 +2116,7 @@ function getUncompletedActionBtnStyle() {
 }
 
 /* =====================================================================
-   نافذة تأكيد الإنجاز لمن لم يحل الكويز (خلفية صلبة غير شفافة)
+   نافذة تأكيد الإنجاز لمن لم يحل الكويز
 ===================================================================== */
 function ensureUnfinishedQuizModal() {
   if (document.getElementById('unsolvedQuizConfirmModal')) return;
@@ -1561,7 +2191,7 @@ function confirmMarkLessonComplete() {
 }
 
 /* =====================================================================
-   نافذة تقرير الكويز بعد الانتهاء (الدرجة + الوقت + كلام مناسب)
+   نافذة تقرير الكويز بعد الانتهاء
 ===================================================================== */
 function ensureQuizReportModal() {
   if (document.getElementById('quizReportModal')) return;
@@ -1818,11 +2448,13 @@ function applyPlanToUnitsAndSections(planKey) {
 
 function calcDaysRemaining(dateStr) {
   if (!dateStr) return 0;
+  const parts = String(dateStr).split('-').map(Number);
+  if (parts.length !== 3 || parts.some(n => Number.isNaN(n))) return 0;
+  const [y, m, d] = parts;
   const now = new Date();
-  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-  const [y, m, d] = dateStr.split('-').map(Number);
-  const target = new Date(y, m - 1, d);
-  return Math.ceil((target - today) / (1000 * 60 * 60 * 24));
+  const todayUtc = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
+  const targetUtc = Date.UTC(y, m - 1, d);
+  return Math.round((targetUtc - todayUtc) / (1000 * 60 * 60 * 24));
 }
 
 function calcOverallProgress() {
@@ -1834,132 +2466,1369 @@ function calcOverallProgress() {
 }
 
 /* =====================================================================
-   عرض الرئيسية
+   قسم الخطط: خطط 7 / 15 / 30 + خطة مخصصة + مهام يومية + نسخ واستيراد كود الخطة
 ===================================================================== */
-const PLAN_LABELS = {
-  month: 'خطة شهر (30 يوم)',
-  '15days': 'خطة 15 يوم',
-  week: 'خطة أسبوع (7 أيام)',
-  quick: 'التأسيس المستعجل'
-};
+const CURRICULUM_TRACK_OPTIONS = [
+  { key: 'grammar', label: 'القرامر', desc: 'قواعد اللغة الإنجليزية والأسئلة المتكررة' },
+  { key: 'reading', label: 'الريدنق', desc: 'استراتيجيات القراءة والقطع والتجميعات' },
+  { key: 'listening', label: 'الاستماع', desc: 'فهم المقاطع الصوتية وتمييز التفاصيل' },
+  { key: 'quick', label: 'التأسيس المستعجل', desc: 'مراجعة سريعة للأساسيات المهمة' },
+  { key: 'hassani', label: 'نماذج الحساني', desc: 'تدريب على النماذج والأكثر تكراراً' }
+];
 
-function selectOnboardingPlan(planKey) {
-  const hidden = document.getElementById('onboardingPlanInput');
-  if (hidden) hidden.value = planKey;
-  document.querySelectorAll('.ob-plan-btn').forEach(btn => {
-    const active = btn.dataset.plan === planKey;
-    btn.className = `ob-plan-btn ${active ? 'accent-btn' : 'subtle-box'} rounded-xl py-2.5 px-2 text-xs font-semibold cursor-pointer transition text-center`;
+let selectedCustomPlanDay = 1;
+let generatedPlanShareCode = '';
+let plansSectionDelegationBound = false;
+
+function getAllCurriculumLessonsCatalog() {
+  const units = typeof getSafeUnits === 'function'
+    ? getSafeUnits()
+    : (typeof UNITS_BY_SECTION !== 'undefined' ? UNITS_BY_SECTION : { quick: [], grammar: [], reading: [], listening: [] });
+
+  const quickList = typeof getQuickFoundationLessons === 'function'
+    ? getQuickFoundationLessons()
+    : (Array.isArray(units.quick) ? units.quick : (typeof QUICK_FOUNDATION_UNITS !== 'undefined' ? QUICK_FOUNDATION_UNITS : []));
+
+  const buckets = [
+    { sec: 'quick', label: 'تأسيس مستعجل', items: quickList || [] },
+    { sec: 'grammar', label: 'القرامر', items: units.grammar || [] },
+    { sec: 'reading', label: 'الريدنق', items: units.reading || [] },
+    { sec: 'listening', label: 'الاستماع', items: units.listening || [] }
+  ];
+
+  const seen = new Set();
+  const catalog = [];
+
+  buckets.forEach(b => {
+    (b.items || []).forEach(u => {
+      if (!u || !u.id || seen.has(u.id)) return;
+      seen.add(u.id);
+      catalog.push({
+        id: u.id,
+        section: u.section || b.sec,
+        sectionLabel: u.sectionLabel || b.label,
+        title: u.title || u.id,
+        duration: u.duration || ''
+      });
+    });
   });
+
+  return catalog;
+}
+
+function getAllHassaniModelsCatalog() {
+  if (window.HASSANI_MODELS_DATA && typeof window.HASSANI_MODELS_DATA === 'object') {
+    const src = window.HASSANI_MODELS_DATA;
+    const combined = [
+      ...(src.frequent || []),
+      ...(src.grammar || []),
+      ...(src.reading || []),
+      ...(src.listening || [])
+    ];
+    if (combined.length) {
+      return combined.map(m => ({
+        id: m.id,
+        number: m.number || 0,
+        title: m.title || m.id,
+        sectionLabel: m.sectionLabel || 'نموذج الحساني'
+      }));
+    }
+  }
+
+  const fallback = [];
+  const secs = [
+    { key: 'grammar', label: 'القرامر', prefix: 'قرامر الحساني' },
+    { key: 'reading', label: 'الريدنق', prefix: 'ريدنق الحساني' },
+    { key: 'listening', label: 'الاستماع', prefix: 'استماع الحساني' }
+  ];
+
+  [
+    { id: 'hassani-frequent-grammar-1', num: 1, title: 'الأكثر تكراراً #1 (القرامر)', secLabel: 'الأكثر تكراراً • القرامر' },
+    { id: 'hassani-frequent-grammar-2', num: 2, title: 'الأكثر تكراراً #2 (القرامر)', secLabel: 'الأكثر تكراراً • القرامر' },
+    { id: 'hassani-frequent-reading-1', num: 1, title: 'الأكثر تكراراً #1 (الريدنق)', secLabel: 'الأكثر تكراراً • الريدنق' },
+    { id: 'hassani-frequent-reading-2', num: 2, title: 'الأكثر تكراراً #2 (الريدنق)', secLabel: 'الأكثر تكراراً • الريدنق' },
+    { id: 'hassani-frequent-listening-1', num: 1, title: 'الأكثر تكراراً #1 (الاستماع)', secLabel: 'الأكثر تكراراً • الاستماع' },
+    { id: 'hassani-frequent-listening-2', num: 2, title: 'الأكثر تكراراً #2 (الاستماع)', secLabel: 'الأكثر تكراراً • الاستماع' }
+  ].forEach(f => fallback.push({ id: f.id, number: f.num, title: f.title, sectionLabel: f.secLabel }));
+
+  secs.forEach(s => {
+    for (let i = 1; i <= 30; i++) {
+      const padded = String(i).padStart(2, '0');
+      fallback.push({
+        id: `hassani-${s.key}-${i}`,
+        number: i,
+        title: `${s.prefix} — نموذج ${padded}`,
+        sectionLabel: s.label
+      });
+    }
+  });
+
+  return fallback;
+}
+
+function getDayPlanSelections(dayNum) {
+  const key = String(dayNum);
+  const cp = state.customPlan || getDefaultState().customPlan;
+  const rawByDay = cp.daySelections && typeof cp.daySelections === 'object' ? cp.daySelections : {};
+  const entry = rawByDay[key] && typeof rawByDay[key] === 'object' ? rawByDay[key] : {};
+
+  return {
+    lessonIds: Array.isArray(entry.lessonIds) ? [...entry.lessonIds] : [],
+    modelIds: Array.isArray(entry.modelIds) ? [...entry.modelIds] : [],
+    completedLessonIds: Array.isArray(entry.completedLessonIds) ? [...entry.completedLessonIds] : [],
+    completedModelIds: Array.isArray(entry.completedModelIds) ? [...entry.completedModelIds] : []
+  };
+}
+
+function updateDayPlanSelections(dayNum, mutatorFn) {
+  const key = String(dayNum);
+  const cp = state.customPlan || getDefaultState().customPlan;
+  const allSelections = { ...(cp.daySelections && typeof cp.daySelections === 'object' ? cp.daySelections : {}) };
+  const current = getDayPlanSelections(dayNum);
+  const next = mutatorFn(current) || current;
+
+  allSelections[key] = {
+    lessonIds: Array.from(new Set(next.lessonIds || [])),
+    modelIds: Array.from(new Set(next.modelIds || [])),
+    completedLessonIds: Array.from(new Set(next.completedLessonIds || [])),
+    completedModelIds: Array.from(new Set(next.completedModelIds || []))
+  };
+
+  state.customPlan = {
+    ...cp,
+    active: true,
+    daySelections: allSelections
+  };
+  generatedPlanShareCode = buildShareablePlanCode();
+  saveState();
+}
+
+let dayLessonFilterSection = 'all';
+let dayLessonSearchText = '';
+let dayModelSearchText = '';
+
+function applyPresetStudyPlan(presetKey) {
+  const validPreset = ['week', '15days', 'month'].includes(presetKey) ? presetKey : 'month';
+  const presetDaysMap = { week: 7, '15days': 15, month: 30 };
+
+  state.profile.plan = validPreset;
+  state.customPlan = {
+    ...(state.customPlan || getDefaultState().customPlan),
+    active: false,
+    days: presetDaysMap[validPreset]
+  };
+  applyPlanToUnitsAndSections(validPreset);
+  generatedPlanShareCode = buildShareablePlanCode();
+  saveState();
+  renderPlansSection();
+  renderDashboard();
+  showToast(`تم اعتماد ${getPlanDisplayName(validPreset)} وتحديث الصفحة الرئيسية.`);
+}
+
+function toggleCurriculumTrackForCustomPlan(trackKey) {
+  const cp = state.customPlan || getDefaultState().customPlan;
+  const current = Array.isArray(cp.curriculumPerDay) ? [...cp.curriculumPerDay] : ['grammar', 'reading'];
+  const exists = current.includes(trackKey);
+  const next = exists ? current.filter(k => k !== trackKey) : [...current, trackKey];
+
+  state.customPlan = {
+    ...cp,
+    active: true,
+    curriculumPerDay: next.length ? next : ['grammar']
+  };
+  generatedPlanShareCode = buildShareablePlanCode();
+  saveState();
+  renderPlansSection();
+  renderDashboard();
+}
+
+function saveCustomPlanSettings() {
+  const titleEl = document.getElementById('customPlanTitleInput');
+  const daysEl = document.getElementById('customPlanDaysInput');
+  const title = (titleEl?.value || '').trim() || 'خطتي المخصصة';
+  const rawDays = parseInt(daysEl?.value, 10);
+  const days = Number.isNaN(rawDays)
+    ? Math.max(1, Math.min(90, parseInt(state.customPlan?.days, 10) || 14))
+    : Math.max(1, Math.min(90, rawDays));
+
+  const cp = state.customPlan || getDefaultState().customPlan;
+  const tracks = Array.isArray(cp.curriculumPerDay) && cp.curriculumPerDay.length
+    ? cp.curriculumPerDay
+    : ['grammar', 'reading'];
+
+  state.customPlan = {
+    ...cp,
+    active: true,
+    title,
+    days,
+    curriculumPerDay: tracks
+  };
+  if (selectedCustomPlanDay > days) selectedCustomPlanDay = 1;
+  generatedPlanShareCode = buildShareablePlanCode();
+  saveState();
+  renderPlansSection();
+  renderDashboard();
+  showToast(`تم اعتماد "${title}" وتحديث الصفحة الرئيسية.`);
+}
+
+function addCustomTaskToDay(dayNum) {
+  const input = document.getElementById('newCustomDayTaskInput');
+  const text = (input?.value || '').trim();
+  if (!text) {
+    showToast('اكتب المهمة أولاً.');
+    return;
+  }
+
+  const cp = state.customPlan || getDefaultState().customPlan;
+  const key = String(dayNum);
+  const currentTasks = Array.isArray(cp.dailyTasks?.[key]) ? [...cp.dailyTasks[key]] : [];
+  currentTasks.push({
+    id: `task-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    text,
+    done: false
+  });
+
+  state.customPlan = {
+    ...cp,
+    active: true,
+    dailyTasks: {
+      ...(cp.dailyTasks || {}),
+      [key]: currentTasks
+    }
+  };
+  generatedPlanShareCode = buildShareablePlanCode();
+  saveState();
+  if (input) input.value = '';
+  renderPlansSection();
+  renderDashboard();
+}
+
+function toggleCustomTaskDone(dayNum, taskId) {
+  const cp = state.customPlan || getDefaultState().customPlan;
+  const key = String(dayNum);
+  const currentTasks = Array.isArray(cp.dailyTasks?.[key]) ? cp.dailyTasks[key] : [];
+  const nextTasks = currentTasks.map(t => (t.id === taskId ? { ...t, done: !t.done } : t));
+
+  state.customPlan = {
+    ...cp,
+    active: true,
+    dailyTasks: {
+      ...(cp.dailyTasks || {}),
+      [key]: nextTasks
+    }
+  };
+  generatedPlanShareCode = buildShareablePlanCode();
+  saveState();
+  renderPlansSection();
+  renderDashboard();
+}
+
+function deleteCustomTask(dayNum, taskId) {
+  const cp = state.customPlan || getDefaultState().customPlan;
+  const key = String(dayNum);
+  const currentTasks = Array.isArray(cp.dailyTasks?.[key]) ? cp.dailyTasks[key] : [];
+  const nextTasks = currentTasks.filter(t => t.id !== taskId);
+
+  state.customPlan = {
+    ...cp,
+    active: true,
+    dailyTasks: {
+      ...(cp.dailyTasks || {}),
+      [key]: nextTasks
+    }
+  };
+  generatedPlanShareCode = buildShareablePlanCode();
+  saveState();
+  renderPlansSection();
+  renderDashboard();
+}
+
+function generateAndShowPlanCode() {
+  generatedPlanShareCode = buildShareablePlanCode();
+  const box = document.getElementById('planShareCodeBox');
+  if (box) {
+    box.value = generatedPlanShareCode;
+    box.focus();
+    box.select();
+  }
+  showToast('تم توليد كود الخطة.');
+}
+
+function copyPlanShareCode() {
+  const box = document.getElementById('planShareCodeBox');
+  const code = (box?.value || '').trim() || buildShareablePlanCode();
+  generatedPlanShareCode = code;
+  if (box) box.value = code;
+
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(code).then(() => {
+      showToast('تم نسخ كود الخطة.');
+    }).catch(() => {
+      box?.select();
+      document.execCommand('copy');
+      showToast('تم نسخ كود الخطة.');
+    });
+  } else if (box) {
+    box.select();
+    document.execCommand('copy');
+    showToast('تم نسخ كود الخطة.');
+  }
+}
+
+function importPlanFromCodeInput() {
+  const input = document.getElementById('importPlanCodeInput');
+  const raw = (input?.value || '').trim();
+  if (!raw) {
+    showToast('الصق كود الخطة أولاً.');
+    return;
+  }
+
+  try {
+    const parsed = parseShareablePlanCode(raw);
+    if (!parsed) {
+      showToast('كود الخطة غير صالح.');
+      return;
+    }
+
+    if (parsed.planKey && SAFE_PLAN_LABELS[parsed.planKey]) {
+      state.profile.plan = parsed.planKey;
+    }
+
+    state.customPlan = {
+      ...(state.customPlan || getDefaultState().customPlan),
+      active: parsed.active,
+      title: parsed.title,
+      days: parsed.days,
+      curriculumPerDay: parsed.curriculumPerDay,
+      dailyTasks: parsed.dailyTasks,
+      daySelections: parsed.daySelections
+    };
+    selectedCustomPlanDay = 1;
+    generatedPlanShareCode = buildShareablePlanCode();
+    saveState();
+    if (input) input.value = '';
+    renderPlansSection();
+    renderDashboard();
+    showToast(`تم اعتماد الخطة "${parsed.title}" وتحديث الصفحة الرئيسية.`);
+  } catch (err) {
+    showToast('تعذر قراءة كود الخطة؛ تأكد من نسخه كاملاً.');
+  }
+}
+
+function toggleLessonInDayPlan(dayNum, lessonId) {
+  updateDayPlanSelections(dayNum, (sel) => {
+    const exists = sel.lessonIds.includes(lessonId);
+    const lessonIds = exists
+      ? sel.lessonIds.filter(id => id !== lessonId)
+      : [...sel.lessonIds, lessonId];
+    const completedLessonIds = exists
+      ? sel.completedLessonIds.filter(id => id !== lessonId)
+      : sel.completedLessonIds;
+    return { ...sel, lessonIds, completedLessonIds };
+  });
+  renderPlansSection();
+  renderDashboard();
+}
+
+function toggleModelInDayPlan(dayNum, modelId) {
+  updateDayPlanSelections(dayNum, (sel) => {
+    const exists = sel.modelIds.includes(modelId);
+    const modelIds = exists
+      ? sel.modelIds.filter(id => id !== modelId)
+      : [...sel.modelIds, modelId];
+    const completedModelIds = exists
+      ? sel.completedModelIds.filter(id => id !== modelId)
+      : sel.completedModelIds;
+    return { ...sel, modelIds, completedModelIds };
+  });
+  renderPlansSection();
+  renderDashboard();
+}
+
+function toggleDaySelectedLessonDone(dayNum, lessonId) {
+  updateDayPlanSelections(dayNum, (sel) => {
+    const done = sel.completedLessonIds.includes(lessonId);
+    return {
+      ...sel,
+      completedLessonIds: done
+        ? sel.completedLessonIds.filter(id => id !== lessonId)
+        : [...sel.completedLessonIds, lessonId]
+    };
+  });
+  renderPlansSection();
+  renderDashboard();
+}
+
+function toggleDaySelectedModelDone(dayNum, modelId) {
+  updateDayPlanSelections(dayNum, (sel) => {
+    const done = sel.completedModelIds.includes(modelId);
+    return {
+      ...sel,
+      completedModelIds: done
+        ? sel.completedModelIds.filter(id => id !== modelId)
+        : [...sel.completedModelIds, modelId]
+    };
+  });
+  renderPlansSection();
+  renderDashboard();
+}
+
+function saveCurrentDayPlanExplicitly(dayNum) {
+  const titleEl = document.getElementById('customPlanTitleInput');
+  const daysEl = document.getElementById('customPlanDaysInput');
+  const title = (titleEl?.value || '').trim() || (state.customPlan?.title || 'خطتي المخصصة');
+  const rawDays = parseInt(daysEl?.value, 10);
+  const days = Number.isNaN(rawDays)
+    ? Math.max(1, Math.min(90, parseInt(state.customPlan?.days, 10) || 14))
+    : Math.max(1, Math.min(90, rawDays));
+
+  state.customPlan = {
+    ...(state.customPlan || getDefaultState().customPlan),
+    active: true,
+    title,
+    days
+  };
+  generatedPlanShareCode = buildShareablePlanCode();
+  saveState();
+  renderPlansSection();
+  renderDashboard();
+  showToast(`تم حفظ دروس ونماذج اليوم ${dayNum} وتحديث الصفحة الرئيسية.`);
+}
+
+function buildShareablePlanCode() {
+  const cp = state.customPlan || getDefaultState().customPlan;
+  const bundle = {
+    stepPlanCode: 2,
+    active: Boolean(cp.active),
+    planKey: state.profile?.plan || 'month',
+    title: cp.title || 'خطتي المخصصة',
+    days: Math.max(1, Math.min(90, parseInt(cp.days, 10) || 14)),
+    curriculumPerDay: Array.isArray(cp.curriculumPerDay) && cp.curriculumPerDay.length
+      ? cp.curriculumPerDay
+      : ['grammar', 'reading'],
+    dailyTasks: cp.dailyTasks && typeof cp.dailyTasks === 'object' ? cp.dailyTasks : {},
+    daySelections: cp.daySelections && typeof cp.daySelections === 'object' ? cp.daySelections : {}
+  };
+
+  const jsonStr = JSON.stringify(bundle);
+  const bytes = new TextEncoder().encode(jsonStr);
+  let bin = '';
+  for (let i = 0; i < bytes.length; i++) {
+    bin += String.fromCharCode(bytes[i]);
+  }
+  return `PLAN-${btoa(bin)}`;
+}
+
+function parseShareablePlanCode(rawCode) {
+  const clean = String(rawCode || '').trim();
+  if (!clean) return null;
+  const withoutPrefix = clean.startsWith('PLAN-') ? clean.slice(5) : clean;
+  const bin = atob(withoutPrefix);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) {
+    bytes[i] = bin.charCodeAt(i);
+  }
+  const jsonStr = new TextDecoder().decode(bytes);
+  const parsed = JSON.parse(jsonStr);
+  if (!parsed || typeof parsed !== 'object') return null;
+
+  const days = Math.max(1, Math.min(90, parseInt(parsed.days, 10) || 14));
+  const curriculumPerDay = Array.isArray(parsed.curriculumPerDay) && parsed.curriculumPerDay.length
+    ? parsed.curriculumPerDay.filter(k => CURRICULUM_TRACK_OPTIONS.some(o => o.key === k))
+    : ['grammar', 'reading'];
+
+  return {
+    active: parsed.active !== undefined ? Boolean(parsed.active) : true,
+    planKey: parsed.planKey || 'month',
+    title: String(parsed.title || 'خطة مستوردة').trim() || 'خطة مستوردة',
+    days,
+    curriculumPerDay: curriculumPerDay.length ? curriculumPerDay : ['grammar', 'reading'],
+    dailyTasks: parsed.dailyTasks && typeof parsed.dailyTasks === 'object' ? parsed.dailyTasks : {},
+    daySelections: parsed.daySelections && typeof parsed.daySelections === 'object' ? parsed.daySelections : {}
+  };
+}
+
+let dayPickerCategory = 'lessons'; // 'lessons' | 'models'
+let dayModelGroup = 'frequent'; // 'frequent' | 'basic'
+let dayModelSubFilter = 'all'; // 'all' | 'grammar' | 'reading' | 'listening'
+
+function bindPlansSectionDelegation(container) {
+  if (!container || plansSectionDelegationBound) return;
+  plansSectionDelegationBound = true;
+
+  container.addEventListener('click', (e) => {
+    const target = e.target;
+    if (!(target instanceof Element)) return;
+
+    const presetBtn = target.closest('[data-preset-plan]');
+    if (presetBtn) {
+      e.preventDefault();
+      e.stopPropagation();
+      applyPresetStudyPlan(presetBtn.getAttribute('data-preset-plan'));
+      return;
+    }
+
+    const trackBtn = target.closest('[data-custom-track]');
+    if (trackBtn) {
+      e.preventDefault();
+      e.stopPropagation();
+      toggleCurriculumTrackForCustomPlan(trackBtn.getAttribute('data-custom-track'));
+      return;
+    }
+
+    if (target.closest('#saveCustomPlanBtn')) {
+      e.preventDefault();
+      e.stopPropagation();
+      saveCustomPlanSettings();
+      return;
+    }
+
+    if (target.closest('#saveDayPlanExplicitBtn')) {
+      e.preventDefault();
+      e.stopPropagation();
+      saveCurrentDayPlanExplicitly(selectedCustomPlanDay);
+      return;
+    }
+
+    const dayBtn = target.closest('[data-plan-day]');
+    if (dayBtn) {
+      e.preventDefault();
+      e.stopPropagation();
+      selectedCustomPlanDay = parseInt(dayBtn.getAttribute('data-plan-day'), 10) || 1;
+      renderPlansSection();
+      renderDashboard();
+      return;
+    }
+
+    const catBtn = target.closest('[data-day-picker-cat]');
+    if (catBtn) {
+      e.preventDefault();
+      e.stopPropagation();
+      dayPickerCategory = catBtn.getAttribute('data-day-picker-cat') || 'lessons';
+      renderPlansSection();
+      return;
+    }
+
+    const secBtn = target.closest('[data-day-lesson-sec]');
+    if (secBtn) {
+      e.preventDefault();
+      e.stopPropagation();
+      dayLessonFilterSection = secBtn.getAttribute('data-day-lesson-sec') || 'grammar';
+      renderPlansSection();
+      return;
+    }
+
+    const modGroupBtn = target.closest('[data-day-model-group]');
+    if (modGroupBtn) {
+      e.preventDefault();
+      e.stopPropagation();
+      dayModelGroup = modGroupBtn.getAttribute('data-day-model-group') || 'frequent';
+      dayModelSubFilter = dayModelGroup === 'frequent' ? 'all' : 'grammar';
+      renderPlansSection();
+      return;
+    }
+
+    const modSubBtn = target.closest('[data-day-model-sub]');
+    if (modSubBtn) {
+      e.preventDefault();
+      e.stopPropagation();
+      dayModelSubFilter = modSubBtn.getAttribute('data-day-model-sub') || 'all';
+      renderPlansSection();
+      return;
+    }
+
+    const pickLessonBtn = target.closest('[data-pick-day-lesson]');
+    if (pickLessonBtn) {
+      e.preventDefault();
+      e.stopPropagation();
+      toggleLessonInDayPlan(selectedCustomPlanDay, pickLessonBtn.getAttribute('data-pick-day-lesson'));
+      return;
+    }
+
+    const pickModelBtn = target.closest('[data-pick-day-model]');
+    if (pickModelBtn) {
+      e.preventDefault();
+      e.stopPropagation();
+      toggleModelInDayPlan(selectedCustomPlanDay, pickModelBtn.getAttribute('data-pick-day-model'));
+      return;
+    }
+
+    const remLessonBtn = target.closest('[data-remove-day-lesson]');
+    if (remLessonBtn) {
+      e.preventDefault();
+      e.stopPropagation();
+      toggleLessonInDayPlan(selectedCustomPlanDay, remLessonBtn.getAttribute('data-remove-day-lesson'));
+      return;
+    }
+
+    const remModelBtn = target.closest('[data-remove-day-model]');
+    if (remModelBtn) {
+      e.preventDefault();
+      e.stopPropagation();
+      toggleModelInDayPlan(selectedCustomPlanDay, remModelBtn.getAttribute('data-remove-day-model'));
+      return;
+    }
+
+    const doneLessonBtn = target.closest('[data-day-lesson-done]');
+    if (doneLessonBtn) {
+      e.preventDefault();
+      e.stopPropagation();
+      toggleDaySelectedLessonDone(selectedCustomPlanDay, doneLessonBtn.getAttribute('data-day-lesson-done'));
+      return;
+    }
+
+    const doneModelBtn = target.closest('[data-day-model-done]');
+    if (doneModelBtn) {
+      e.preventDefault();
+      e.stopPropagation();
+      toggleDaySelectedModelDone(selectedCustomPlanDay, doneModelBtn.getAttribute('data-day-model-done'));
+      return;
+    }
+
+    if (target.closest('#addCustomDayTaskBtn')) {
+      e.preventDefault();
+      e.stopPropagation();
+      addCustomTaskToDay(selectedCustomPlanDay);
+      return;
+    }
+
+    const toggleTaskBtn = target.closest('[data-toggle-task]');
+    if (toggleTaskBtn) {
+      e.preventDefault();
+      e.stopPropagation();
+      toggleCustomTaskDone(selectedCustomPlanDay, toggleTaskBtn.getAttribute('data-toggle-task'));
+      return;
+    }
+
+    const delTaskBtn = target.closest('[data-del-task]');
+    if (delTaskBtn) {
+      e.preventDefault();
+      e.stopPropagation();
+      deleteCustomTask(selectedCustomPlanDay, delTaskBtn.getAttribute('data-del-task'));
+      return;
+    }
+
+    if (target.closest('#generatePlanShareCodeBtn')) {
+      e.preventDefault();
+      e.stopPropagation();
+      generateAndShowPlanCode();
+      return;
+    }
+
+    if (target.closest('#copyPlanShareCodeBtn')) {
+      e.preventDefault();
+      e.stopPropagation();
+      copyPlanShareCode();
+      return;
+    }
+
+    if (target.closest('#importPlanCodeBtn')) {
+      e.preventDefault();
+      e.stopPropagation();
+      importPlanFromCodeInput();
+    }
+  });
+
+  container.addEventListener('input', (e) => {
+    const target = e.target;
+    if (!(target instanceof Element)) return;
+    if (target.id === 'dayLessonSearchInput') {
+      dayLessonSearchText = target.value || '';
+      renderPlansSection();
+    } else if (target.id === 'dayModelSearchInput') {
+      dayModelSearchText = target.value || '';
+      renderPlansSection();
+    }
+  });
+
+  container.addEventListener('keydown', (e) => {
+    const target = e.target;
+    if (!(target instanceof Element)) return;
+    if (target.id === 'newCustomDayTaskInput' && e.key === 'Enter') {
+      e.preventDefault();
+      addCustomTaskToDay(selectedCustomPlanDay);
+    }
+  });
+}
+
+function renderPlansSection() {
+  ensureExtraViewsExist();
+  const container = document.getElementById('view-plans');
+  if (!container) return;
+
+  bindPlansSectionDelegation(container);
+  container.classList.remove('hidden');
+  container.style.display = 'block';
+
+  const cp = state.customPlan || getDefaultState().customPlan;
+  const totalDays = Math.max(1, Math.min(90, parseInt(cp.days, 10) || 14));
+  if (selectedCustomPlanDay > totalDays) selectedCustomPlanDay = 1;
+
+  if (!['grammar', 'reading', 'listening', 'quick'].includes(dayLessonFilterSection)) {
+    dayLessonFilterSection = 'grammar';
+  }
+  if (dayModelGroup === 'basic' && dayModelSubFilter === 'all') {
+    dayModelSubFilter = 'grammar';
+  }
+
+  const activeTracks = Array.isArray(cp.curriculumPerDay) && cp.curriculumPerDay.length
+    ? cp.curriculumPerDay
+    : ['grammar', 'reading'];
+
+  const isCustomActive = Boolean(cp.active);
+  const currentPreset = state.profile.plan || 'month';
+  const daySel = getDayPlanSelections(selectedCustomPlanDay);
+
+  const dayTasks = Array.isArray(cp.dailyTasks?.[String(selectedCustomPlanDay)])
+    ? cp.dailyTasks[String(selectedCustomPlanDay)]
+    : [];
+
+  const allLessonsCatalog = getAllCurriculumLessonsCatalog();
+  const allModelsCatalog = getAllHassaniModelsCatalog();
+
+  const lessonMap = new Map(allLessonsCatalog.map(l => [l.id, l]));
+  const modelMap = new Map(allModelsCatalog.map(m => [m.id, m]));
+
+  const filteredLessonsForPicker = allLessonsCatalog.filter(l => {
+    const secOk = l.section === dayLessonFilterSection;
+    const q = dayLessonSearchText.trim().toLowerCase();
+    const txtOk = !q || `${l.title} ${l.sectionLabel} ${l.id}`.toLowerCase().includes(q);
+    return secOk && txtOk;
+  });
+
+  const filteredModelsForPicker = allModelsCatalog.filter(m => {
+    const isFreq =
+      String(m.id || '').includes('frequent') ||
+      String(m.sectionLabel || '').includes('الأكثر تكراراً');
+
+    if (dayModelGroup === 'frequent') {
+      if (!isFreq) return false;
+      if (dayModelSubFilter !== 'all') {
+        const matchSec =
+          (dayModelSubFilter === 'grammar' && (String(m.id).includes('grammar') || String(m.sectionLabel).includes('القرامر'))) ||
+          (dayModelSubFilter === 'reading' && (String(m.id).includes('reading') || String(m.sectionLabel).includes('الريدنق'))) ||
+          (dayModelSubFilter === 'listening' && (String(m.id).includes('listening') || String(m.sectionLabel).includes('الاستماع')));
+        if (!matchSec) return false;
+      }
+    } else {
+      if (isFreq) return false;
+      const secMatches =
+        String(m.id || '').startsWith(`hassani-${dayModelSubFilter}-`) ||
+        (dayModelSubFilter === 'grammar' && String(m.sectionLabel || '').includes('القرامر')) ||
+        (dayModelSubFilter === 'reading' && String(m.sectionLabel || '').includes('الريدنق')) ||
+        (dayModelSubFilter === 'listening' && String(m.sectionLabel || '').includes('الاستماع'));
+      if (!secMatches) return false;
+    }
+
+    const q = dayModelSearchText.trim().toLowerCase();
+    if (!q) return true;
+    const numMatch = /^\d+$/.test(q) ? parseInt(q, 10) : null;
+    if (numMatch !== null && m.number === numMatch) return true;
+    return `${m.title} ${m.sectionLabel} ${m.number}`.toLowerCase().includes(q);
+  });
+
+  const presets = [
+    { key: 'week', days: 7, name: 'خطة 7 أيام', desc: 'مراجعة مكثفة وسريعة لتركيز المفاهيم الأساسية قبل الاختبار.' },
+    { key: '15days', days: 15, name: 'خطة 15 يوم', desc: 'خطة متوازنة تغطي القرامر والريدنق والاستماع مع تدريب منتظم.' },
+    { key: 'month', days: 30, name: 'خطة 30 يوم', desc: 'خطة شاملة ومريحة للتأسيس والتدرج في الوحدات والنماذج.' }
+  ];
+
+  const dayButtonsHtml = Array.from({ length: totalDays }, (_, idx) => {
+    const dNum = idx + 1;
+    const isSelected = dNum === selectedCustomPlanDay;
+    const dSel = getDayPlanSelections(dNum);
+    const itemsCount = dSel.lessonIds.length + dSel.modelIds.length + ((cp.dailyTasks?.[String(dNum)] || []).length);
+    return `
+      <button
+        type="button"
+        data-plan-day="${dNum}"
+        class="px-3 py-2 rounded-xl text-xs font-bold cursor-pointer transition flex items-center gap-1.5 shrink-0 ${isSelected ? 'accent-btn' : 'subtle-box'}"
+      >
+        <span>اليوم ${dNum}</span>
+        ${itemsCount > 0 ? `<span class="text-[10px] px-1.5 py-0.2 rounded-full ${isSelected ? 'bg-white/20 text-white' : 'accent-badge'}">${itemsCount}</span>` : ''}
+      </button>
+    `;
+  }).join('');
+
+  const remainingDays = calcDaysRemaining(state.profile?.examDate);
+
+  container.innerHTML = `
+    <div class="space-y-6">
+      <div class="surface-card rounded-2xl p-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+        <div class="flex items-start gap-3.5">
+          <div class="accent-badge p-2.5 rounded-xl shrink-0">
+            ${CALENDAR_PLAN_ICON_SVG}
+          </div>
+          <div class="space-y-1">
+            <h2 class="text-xl font-bold">الخطط والجدول الدراسي</h2>
+            <p class="text-xs sm:text-sm" style="color: var(--text-muted);">
+              تاريخ الاختبار: <strong style="color: var(--accent-text);">${escapeHtml(state.profile?.examDate || 'غير محدد')}</strong>
+              ${state.profile?.examDate ? `• (${remainingDays > 0 ? `باقي ${remainingDays} يوم` : remainingDays === 0 ? 'الاختبار اليوم' : `مضى ${Math.abs(remainingDays)} يوم`})` : ''}
+            </p>
+          </div>
+        </div>
+        <span class="accent-badge text-xs font-bold px-3 py-1.5 rounded-xl self-start sm:self-center shrink-0">
+          ${isCustomActive ? `${escapeHtml(cp.title)} (${totalDays} يوم)` : getPlanDisplayName(currentPreset)}
+        </span>
+      </div>
+
+      <div class="surface-card rounded-2xl p-5 sm:p-6 space-y-4">
+        <div>
+          <h3 class="text-base sm:text-lg font-bold">الخطط الجاهزة (7 / 15 / 30 يوم)</h3>
+          <p class="text-xs" style="color: var(--text-muted);">اعتماد سريع لإحدى الخطط الجاهزة في المنصة.</p>
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+          ${presets.map(p => {
+            const isSelected = !isCustomActive && currentPreset === p.key;
+            return `
+              <div class="subtle-box rounded-2xl p-4 flex flex-col justify-between gap-4" style="${isSelected ? 'border: 2px solid var(--accent-border); box-shadow: 0 0 0 3px var(--accent-soft);' : ''}">
+                <div class="space-y-1.5">
+                  <div class="flex items-center justify-between gap-2">
+                    <span class="accent-badge text-xs font-bold px-2.5 py-0.5 rounded-full">${p.days} أيام</span>
+                    ${isSelected ? '<span class="text-xs font-bold text-emerald-300">الخطة الحالية ✓</span>' : ''}
+                  </div>
+                  <div class="font-bold text-base">${p.name}</div>
+                  <p class="text-xs leading-relaxed" style="color: var(--text-secondary);">${p.desc}</p>
+                </div>
+                <button
+                  type="button"
+                  data-preset-plan="${p.key}"
+                  class="${isSelected ? 'accent-btn' : 'elevated-box'} w-full py-2.5 px-4 rounded-xl text-xs sm:text-sm font-semibold cursor-pointer transition"
+                >
+                  ${isSelected ? 'مفعّلة حالياً' : `اختيار ${p.name}`}
+                </button>
+              </div>
+            `;
+          }).join('')}
+        </div>
+      </div>
+
+      <div class="surface-card rounded-2xl p-5 sm:p-6 space-y-6" style="${isCustomActive ? 'border: 2px solid var(--accent-border); box-shadow: 0 0 0 3px var(--accent-soft);' : ''}">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div class="space-y-1">
+            <div class="flex items-center gap-2">
+              <h3 class="text-base sm:text-lg font-bold">تخصيص الخطة وتحديد محتوى كل يوم</h3>
+              ${isCustomActive ? '<span class="accent-badge text-[11px] font-bold px-2.5 py-0.5 rounded-full">مفعّلة</span>' : ''}
+            </div>
+            <p class="text-xs" style="color: var(--text-muted);">
+              اختر اسم الخطة وعدد أيامها، ثم اختر اليوم واختر الدروس والنماذج التي ستأخذها فيه واحفظها.
+            </p>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div class="sm:col-span-2 space-y-1.5">
+            <label for="customPlanTitleInput" class="block text-xs font-bold" style="color: var(--text-secondary);">اسم الخطة</label>
+            <input
+              type="text"
+              id="customPlanTitleInput"
+              value="${escapeHtml(cp.title || 'خطتي المخصصة')}"
+              placeholder="مثال: خطة مراجعة ستيب النهائية"
+              class="w-full subtle-box rounded-xl px-4 py-2.5 text-xs sm:text-sm outline-none"
+            />
+          </div>
+
+          <div class="space-y-1.5">
+            <label for="customPlanDaysInput" class="block text-xs font-bold" style="color: var(--text-secondary);">عدد أيام الخطة (1 - 90)</label>
+            <input
+              type="number"
+              id="customPlanDaysInput"
+              min="1"
+              max="90"
+              value="${totalDays}"
+              class="w-full subtle-box rounded-xl px-4 py-2.5 text-xs sm:text-sm outline-none"
+            />
+          </div>
+        </div>
+
+        <div class="space-y-2">
+          <div class="text-xs font-bold" style="color: var(--text-secondary);">الأقسام الرئيسية للخطة</div>
+          <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+            ${CURRICULUM_TRACK_OPTIONS.map(opt => {
+              const checked = activeTracks.includes(opt.key);
+              return `
+                <button
+                  type="button"
+                  data-custom-track="${opt.key}"
+                  class="p-3 rounded-xl text-right cursor-pointer transition flex items-center justify-between gap-2 ${checked ? 'accent-btn' : 'subtle-box'}"
+                >
+                  <div class="min-w-0">
+                    <div class="text-xs sm:text-sm font-bold">${opt.label}</div>
+                    <div class="text-[11px] opacity-85 truncate">${opt.desc}</div>
+                  </div>
+                  <span class="text-xs font-extrabold shrink-0">${checked ? '✓' : '+'}</span>
+                </button>
+              `;
+            }).join('')}
+          </div>
+        </div>
+
+        <div class="flex flex-wrap items-center justify-end gap-2.5">
+          <button
+            type="button"
+            id="saveCustomPlanBtn"
+            class="accent-btn px-5 py-2.5 rounded-xl text-xs sm:text-sm font-semibold cursor-pointer transition"
+          >
+            حفظ إعدادات الخطة
+          </button>
+        </div>
+
+        <div class="pt-5 border-t space-y-5" style="border-color: var(--border-color);">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="text-sm sm:text-base font-bold">اختر اليوم لتحديد دروسه ونماذجه:</div>
+            <span class="text-xs" style="color: var(--text-muted);">المحدد حالياً: اليوم ${selectedCustomPlanDay} من ${totalDays}</span>
+          </div>
+
+          <div class="flex items-center gap-2 overflow-x-auto pb-2">
+            ${dayButtonsHtml}
+          </div>
+
+          <div class="subtle-box rounded-2xl p-4 sm:p-5 space-y-6">
+            <div class="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h4 class="text-sm sm:text-base font-extrabold" style="color: var(--accent-text);">
+                  محتوى اليوم ${selectedCustomPlanDay} المحفوظ
+                </h4>
+                <p class="text-xs" style="color: var(--text-muted);">
+                  دروسك ونماذجك المحددة لهذا اليوم (${daySel.lessonIds.length} دروس • ${daySel.modelIds.length} نماذج).
+                </p>
+              </div>
+              <button
+                type="button"
+                id="saveDayPlanExplicitBtn"
+                class="accent-btn px-4 py-2 rounded-xl text-xs font-bold cursor-pointer"
+              >
+                حفظ اليوم ${selectedCustomPlanDay} ✓
+              </button>
+            </div>
+
+            <div class="space-y-2.5">
+              <div class="text-xs font-bold">الدروس المحددة لليوم ${selectedCustomPlanDay}:</div>
+              ${daySel.lessonIds.length ? `
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                  ${daySel.lessonIds.map(lid => {
+                    const lObj = lessonMap.get(lid);
+                    if (!lObj) return '';
+                    const isDone = daySel.completedLessonIds.includes(lid) || state.completedLessons.includes(lid);
+                    return `
+                      <div class="elevated-box rounded-xl p-3 flex items-center justify-between gap-2">
+                        <div class="min-w-0 space-y-0.5">
+                          <div class="flex items-center gap-1.5">
+                            <span class="accent-badge text-[10px] font-bold px-2 py-0.5 rounded-full">${escapeHtml(lObj.sectionLabel)}</span>
+                            <span class="text-[11px] font-bold text-emerald-300">✓ مختار</span>
+                            ${isDone ? '<span class="text-[11px] font-bold text-emerald-300">• منجز</span>' : ''}
+                          </div>
+                          <div class="text-xs sm:text-sm font-bold truncate">${escapeHtml(lObj.title)}</div>
+                        </div>
+                        <div class="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            data-day-lesson-done="${lid}"
+                            class="subtle-box px-2.5 py-1.5 rounded-lg text-[11px] font-semibold cursor-pointer"
+                          >
+                            ${isDone ? 'إلغاء' : 'إنجاز'}
+                          </button>
+                          <button
+                            type="button"
+                            onclick="jumpToLesson('${lObj.section}', '${lObj.id}')"
+                            class="accent-btn px-2.5 py-1.5 rounded-lg text-[11px] font-semibold cursor-pointer"
+                          >
+                            فتح
+                          </button>
+                          <button
+                            type="button"
+                            data-remove-day-lesson="${lid}"
+                            class="px-2 py-1.5 rounded-lg text-[11px] font-semibold text-rose-400 hover:bg-rose-500/10 cursor-pointer"
+                          >
+                            إزالة
+                          </button>
+                        </div>
+                      </div>
+                    `;
+                  }).join('')}
+                </div>
+              ` : `
+                <div class="elevated-box rounded-xl p-3.5 text-xs" style="color: var(--text-muted);">
+                  لم تحدد دروساً لليوم ${selectedCustomPlanDay} بعد — اخترها من قسم المنهج بالأسفل.
+                </div>
+              `}
+            </div>
+
+            <div class="space-y-2.5">
+              <div class="text-xs font-bold">النماذج المحددة لليوم ${selectedCustomPlanDay}:</div>
+              ${daySel.modelIds.length ? `
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                  ${daySel.modelIds.map(mid => {
+                    const mObj = modelMap.get(mid);
+                    if (!mObj) return '';
+                    const isDone = daySel.completedModelIds.includes(mid);
+                    return `
+                      <div class="elevated-box rounded-xl p-3 flex items-center justify-between gap-2">
+                        <div class="min-w-0 space-y-0.5">
+                          <div class="flex items-center gap-1.5">
+                            <span class="accent-badge text-[10px] font-bold px-2 py-0.5 rounded-full">${escapeHtml(mObj.sectionLabel)}</span>
+                            <span class="text-[11px] font-bold text-emerald-300">✓ مختار</span>
+                            ${isDone ? '<span class="text-[11px] font-bold text-emerald-300">• منجز</span>' : ''}
+                          </div>
+                          <div class="text-xs sm:text-sm font-bold truncate">${escapeHtml(mObj.title)}</div>
+                        </div>
+                        <div class="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            data-day-model-done="${mid}"
+                            class="subtle-box px-2.5 py-1.5 rounded-lg text-[11px] font-semibold cursor-pointer"
+                          >
+                            ${isDone ? 'إلغاء' : 'إنجاز'}
+                          </button>
+                          <button
+                            type="button"
+                            onclick="navigateTo('hassani')"
+                            class="accent-btn px-2.5 py-1.5 rounded-lg text-[11px] font-semibold cursor-pointer"
+                          >
+                            النماذج
+                          </button>
+                          <button
+                            type="button"
+                            data-remove-day-model="${mid}"
+                            class="px-2 py-1.5 rounded-lg text-[11px] font-semibold text-rose-400 hover:bg-rose-500/10 cursor-pointer"
+                          >
+                            إزالة
+                          </button>
+                        </div>
+                      </div>
+                    `;
+                  }).join('')}
+                </div>
+              ` : `
+                <div class="elevated-box rounded-xl p-3.5 text-xs" style="color: var(--text-muted);">
+                  لم تحدد نماذج لليوم ${selectedCustomPlanDay} بعد — اخترها من قسم النماذج بالأسفل.
+                </div>
+              `}
+            </div>
+
+            <div class="pt-4 border-t space-y-4" style="border-color: var(--border-color);">
+              <div class="grid grid-cols-2 gap-2.5">
+                <button
+                  type="button"
+                  data-day-picker-cat="lessons"
+                  class="py-2.5 px-4 rounded-xl text-xs sm:text-sm font-bold cursor-pointer transition text-center ${dayPickerCategory === 'lessons' ? 'accent-btn' : 'elevated-box'}"
+                >
+                  دروس المنهج (${daySel.lessonIds.length} مختار)
+                </button>
+                <button
+                  type="button"
+                  data-day-picker-cat="models"
+                  class="py-2.5 px-4 rounded-xl text-xs sm:text-sm font-bold cursor-pointer transition text-center ${dayPickerCategory === 'models' ? 'accent-btn' : 'elevated-box'}"
+                >
+                  النماذج (${daySel.modelIds.length} مختار)
+                </button>
+              </div>
+
+              ${dayPickerCategory === 'lessons' ? `
+                <div class="space-y-3">
+                  <div class="flex flex-wrap items-center justify-between gap-2">
+                    <div class="text-xs sm:text-sm font-bold">اختر الدروس من المنهج لليوم ${selectedCustomPlanDay}</div>
+                    <span class="text-[11px]" style="color: var(--text-muted);">اضغط على الدرس لإضافته أو إزالته</span>
+                  </div>
+
+                  <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                    ${[
+                      { k: 'grammar', lbl: 'القرامر' },
+                      { k: 'reading', lbl: 'الريدنق' },
+                      { k: 'listening', lbl: 'الاستماع' },
+                      { k: 'quick', lbl: 'تأسيس مستعجل' }
+                    ].map(tab => `
+                      <button
+                        type="button"
+                        data-day-lesson-sec="${tab.k}"
+                        class="py-2 px-3 rounded-xl text-xs font-bold cursor-pointer transition text-center ${dayLessonFilterSection === tab.k ? 'accent-btn' : 'elevated-box'}"
+                      >
+                        ${tab.lbl}
+                      </button>
+                    `).join('')}
+                  </div>
+
+                  <input
+                    type="search"
+                    id="dayLessonSearchInput"
+                    value="${escapeHtml(dayLessonSearchText)}"
+                    placeholder="ابحث باسم الدرس داخل القسم المحدد..."
+                    class="w-full elevated-box rounded-xl px-3.5 py-2 text-xs outline-none"
+                  />
+
+                  <div class="grid grid-cols-1 md:grid-cols-2 gap-2 max-h-64 overflow-y-auto pr-1">
+                    ${filteredLessonsForPicker.length ? filteredLessonsForPicker.map(les => {
+                      const selected = daySel.lessonIds.includes(les.id);
+                      return `
+                        <button
+                          type="button"
+                          data-pick-day-lesson="${les.id}"
+                          style="${selected ? 'border: 2px solid var(--accent-border); box-shadow: 0 0 0 2px var(--accent-soft);' : ''}"
+                          class="p-3 rounded-xl text-right cursor-pointer transition flex items-center justify-between gap-2 ${selected ? 'accent-btn' : 'elevated-box'}"
+                        >
+                          <div class="min-w-0">
+                            <div class="text-[10px] font-bold opacity-80">${escapeHtml(les.sectionLabel)}</div>
+                            <div class="text-xs font-bold truncate">${escapeHtml(les.title)}</div>
+                          </div>
+                          <span class="text-xs font-extrabold shrink-0 px-2 py-0.5 rounded-lg ${selected ? 'bg-white/20 text-white' : 'subtle-box'}">
+                            ${selected ? '✓ مختار' : '+ اختيار'}
+                          </span>
+                        </button>
+                      `;
+                    }).join('') : `
+                      <div class="col-span-2 text-xs py-3 text-center" style="color: var(--text-muted);">لا توجد دروس مطابقة للبحث.</div>
+                    `}
+                  </div>
+                </div>
+              ` : `
+                <div class="space-y-3">
+                  <div class="flex flex-wrap items-center justify-between gap-2">
+                    <div class="text-xs sm:text-sm font-bold">اختر النماذج لليوم ${selectedCustomPlanDay}</div>
+                    <span class="text-[11px]" style="color: var(--text-muted);">اضغط على النموذج لإضافته أو إزالته</span>
+                  </div>
+
+                  <div class="grid grid-cols-2 gap-2.5">
+                    <button
+                      type="button"
+                      data-day-model-group="frequent"
+                      class="py-2.5 px-3 rounded-xl text-xs sm:text-sm font-bold cursor-pointer transition text-center ${dayModelGroup === 'frequent' ? 'accent-btn' : 'elevated-box'}"
+                    >
+                      الأكثر تكراراً
+                    </button>
+                    <button
+                      type="button"
+                      data-day-model-group="basic"
+                      class="py-2.5 px-3 rounded-xl text-xs sm:text-sm font-bold cursor-pointer transition text-center ${dayModelGroup === 'basic' ? 'accent-btn' : 'elevated-box'}"
+                    >
+                      النماذج الأساسية
+                    </button>
+                  </div>
+
+                  <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                    ${dayModelGroup === 'frequent' ? `
+                      ${[
+                        { k: 'all', lbl: 'الكل' },
+                        { k: 'grammar', lbl: 'القرامر' },
+                        { k: 'reading', lbl: 'الريدنق' },
+                        { k: 'listening', lbl: 'الاستماع' }
+                      ].map(sub => `
+                        <button
+                          type="button"
+                          data-day-model-sub="${sub.k}"
+                          class="py-2 px-3 rounded-xl text-xs font-bold cursor-pointer transition text-center ${dayModelSubFilter === sub.k ? 'accent-btn' : 'elevated-box'}"
+                        >
+                          ${sub.lbl}
+                        </button>
+                      `).join('')}
+                    ` : `
+                      ${[
+                        { k: 'grammar', lbl: 'القرامر' },
+                        { k: 'reading', lbl: 'الريدنق' },
+                        { k: 'listening', lbl: 'الاستماع' }
+                      ].map(sub => `
+                        <button
+                          type="button"
+                          data-day-model-sub="${sub.k}"
+                          class="py-2 px-3 rounded-xl text-xs font-bold cursor-pointer transition text-center ${dayModelSubFilter === sub.k ? 'accent-btn' : 'elevated-box'}"
+                        >
+                          ${sub.lbl}
+                        </button>
+                      `).join('')}
+                    `}
+                  </div>
+
+                  <input
+                    type="search"
+                    id="dayModelSearchInput"
+                    value="${escapeHtml(dayModelSearchText)}"
+                    placeholder="ابحث برقم النموذج أو عنوانه داخل التصنيف المحدد..."
+                    class="w-full elevated-box rounded-xl px-3.5 py-2 text-xs outline-none"
+                  />
+
+                  <div class="grid grid-cols-1 md:grid-cols-2 gap-2 max-h-64 overflow-y-auto pr-1">
+                    ${filteredModelsForPicker.length ? filteredModelsForPicker.map(mod => {
+                      const selected = daySel.modelIds.includes(mod.id);
+                      return `
+                        <button
+                          type="button"
+                          data-pick-day-model="${mod.id}"
+                          style="${selected ? 'border: 2px solid var(--accent-border); box-shadow: 0 0 0 2px var(--accent-soft);' : ''}"
+                          class="p-3 rounded-xl text-right cursor-pointer transition flex items-center justify-between gap-2 ${selected ? 'accent-btn' : 'elevated-box'}"
+                        >
+                          <div class="min-w-0">
+                            <div class="text-[10px] font-bold opacity-80">${escapeHtml(mod.sectionLabel)}</div>
+                            <div class="text-xs font-bold truncate">${escapeHtml(mod.title)}</div>
+                          </div>
+                          <span class="text-xs font-extrabold shrink-0 px-2 py-0.5 rounded-lg ${selected ? 'bg-white/20 text-white' : 'subtle-box'}">
+                            ${selected ? '✓ مختار' : '+ اختيار'}
+                          </span>
+                        </button>
+                      `;
+                    }).join('') : `
+                      <div class="col-span-2 text-xs py-3 text-center" style="color: var(--text-muted);">لا توجد نماذج مطابقة للبحث.</div>
+                    `}
+                  </div>
+                </div>
+              `}
+            </div>
+
+            <div class="pt-4 border-t space-y-3" style="border-color: var(--border-color);">
+              <label for="newCustomDayTaskInput" class="block text-xs font-bold" style="color: var(--accent-text);">
+                ملاحظات أو مهام إضافية لليوم ${selectedCustomPlanDay}
+              </label>
+              <div class="flex flex-col sm:flex-row gap-2">
+                <input
+                  type="text"
+                  id="newCustomDayTaskInput"
+                  placeholder="اكتب مهمة إضافية لهذا اليوم..."
+                  class="flex-1 elevated-box rounded-xl px-4 py-2.5 text-xs sm:text-sm outline-none"
+                />
+                <button
+                  type="button"
+                  id="addCustomDayTaskBtn"
+                  class="accent-btn px-5 py-2.5 rounded-xl text-xs sm:text-sm font-semibold cursor-pointer shrink-0"
+                >
+                  إضافة مهمة
+                </button>
+              </div>
+
+              <div class="space-y-2">
+                ${dayTasks.length ? dayTasks.map(task => `
+                  <div class="elevated-box rounded-xl p-3 flex items-center justify-between gap-3">
+                    <button
+                      type="button"
+                      data-toggle-task="${task.id}"
+                      class="flex items-center gap-2.5 text-right flex-1 min-w-0 cursor-pointer"
+                    >
+                      <span class="w-5 h-5 rounded-md flex items-center justify-center text-xs font-bold shrink-0 ${task.done ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-400/40' : 'subtle-box'}">
+                        ${task.done ? '✓' : ''}
+                      </span>
+                      <span class="text-xs sm:text-sm font-semibold break-words ${task.done ? 'line-through opacity-65' : ''}">
+                        ${escapeHtml(task.text)}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      data-del-task="${task.id}"
+                      class="text-xs text-rose-400 hover:underline cursor-pointer shrink-0"
+                    >
+                      حذف
+                    </button>
+                  </div>
+                `).join('') : ''}
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="pt-4 border-t space-y-4" style="border-color: var(--border-color);">
+          <div class="space-y-1">
+            <h4 class="text-sm font-bold">مشاركة كود الخطة واستيراد خطة</h4>
+            <p class="text-xs" style="color: var(--text-muted);">
+              انسخ كود الخطة لإرساله لأي شخص ليستعمل نفس الخطة والدروس والنماذج المحددة لكل يوم، أو الصق كود خطة لاعتماده.
+            </p>
+          </div>
+
+          <div class="subtle-box rounded-2xl p-4 space-y-3">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <span class="text-xs font-bold" style="color: var(--accent-text);">كود الخطة الحالية للمشاركة</span>
+              <div class="flex items-center gap-2">
+                <button
+                  type="button"
+                  id="generatePlanShareCodeBtn"
+                  class="elevated-box px-3 py-1.5 rounded-xl text-xs font-semibold cursor-pointer"
+                >
+                  توليد الكود
+                </button>
+                <button
+                  type="button"
+                  id="copyPlanShareCodeBtn"
+                  class="accent-btn px-3.5 py-1.5 rounded-xl text-xs font-semibold cursor-pointer"
+                >
+                  نسخ كود الخطة
+                </button>
+              </div>
+            </div>
+            <textarea
+              id="planShareCodeBox"
+              rows="2"
+              readonly
+              class="w-full elevated-box rounded-xl p-3 text-xs font-en outline-none resize-none"
+            >${escapeHtml(generatedPlanShareCode || buildShareablePlanCode())}</textarea>
+          </div>
+
+          <div class="subtle-box rounded-2xl p-4 space-y-2.5">
+            <label for="importPlanCodeInput" class="block text-xs font-bold" style="color: var(--accent-text);">
+              لصق كود خطة لاعتمادها
+            </label>
+            <div class="flex flex-col sm:flex-row gap-2">
+              <input
+                type="text"
+                id="importPlanCodeInput"
+                placeholder="الصق كود الخطة هنا (PLAN-...)"
+                class="flex-1 elevated-box rounded-xl px-4 py-2.5 text-xs font-en outline-none"
+              />
+              <button
+                type="button"
+                id="importPlanCodeBtn"
+                class="accent-btn px-5 py-2.5 rounded-xl text-xs sm:text-sm font-semibold cursor-pointer shrink-0"
+              >
+                اعتماد الخطة من الكود
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  `;
+
   applySectionFade();
 }
 
-function arrangeDashboardQuickActionButtons() {
+function hideDashboardQuickPlanBar() {
   const dash = document.getElementById('view-dashboard');
   if (!dash) return;
 
-  const allBtns = Array.from(dash.querySelectorAll('button, a'));
-  const planBtn = allBtns.find(el =>
-    (el.textContent || '').includes('دخول الخطة والوحدات') ||
-    (el.getAttribute('onclick') || '').includes("navigateTo('plan')")
-  );
-  const mistakesBtn = allBtns.find(el =>
-    (el.textContent || '').includes('بنك الأخطاء') ||
-    (el.getAttribute('onclick') || '').includes("navigateTo('mistakes')")
-  );
+  dash.querySelectorAll('div, section, nav').forEach(el => {
+    if (el.id === 'todayTasksList' || el.closest('#todayTasksList')) return;
+    if (el.id === 'hatemBottomFooter' || el.closest('#hatemBottomFooter')) return;
 
-  if (planBtn && mistakesBtn) {
-    const parent = planBtn.parentElement;
-    if (parent && mistakesBtn.parentElement === parent) {
-      parent.classList.remove('flex-col', 'space-y-2', 'space-y-2.5', 'space-y-3', 'grid');
-      parent.classList.add('flex', 'flex-wrap', 'items-center', 'gap-3');
-      parent.appendChild(planBtn);
-      parent.appendChild(mistakesBtn);
-    }
-  }
-}
+    const btns = Array.from(el.querySelectorAll('button'));
+    if (!btns.length || btns.length > 5) return;
 
-function hideDashboardPlanControls() {
-  const dash = document.getElementById('view-dashboard');
-  if (!dash) return;
+    const texts = btns.map(b => (b.textContent || '').replace(/\s+/g, ' ').trim());
+    const looksLikePlanBar =
+      texts.some(t => t.includes('خطة شهر') || t.includes('خطة 30')) &&
+      texts.some(t => t.includes('خطة 15') || t.includes('خطة أسبوع') || t.includes('خطة 7'));
 
-  dash.querySelectorAll('select, [data-plan-switcher], [id*="planSwitch"], [id*="PlanSwitch"]').forEach(el => {
-    const holder = el.closest('[data-plan-box]') || el;
-    holder.classList.add('hidden');
-  });
-
-  dash.querySelectorAll('button').forEach(btn => {
-    const fnAttr = btn.getAttribute('onclick') || '';
-    if (fnAttr.includes('changeStudyPlan')) {
-      btn.classList.add('hidden');
+    const wrapperText = (el.textContent || '').replace(/\s+/g, ' ').trim();
+    if (looksLikePlanBar && wrapperText.length < 90) {
+      el.remove();
     }
   });
-}
-
-function updateTodayTasksHeaderAndNotice() {
-  const tasksListEl = document.getElementById('todayTasksList');
-  if (!tasksListEl) return;
-
-  const containerCard = tasksListEl.closest('.surface-card, .subtle-box, section, div');
-  if (containerCard) {
-    containerCard.querySelectorAll('h2, h3, span, p').forEach(el => {
-      if (el === tasksListEl || tasksListEl.contains(el)) return;
-      const txt = (el.textContent || '').trim();
-      if (txt === 'مهام اليوم حسب الخطة' || txt.startsWith('مهام اليوم حسب الخطة')) {
-        el.textContent = 'مهام اليوم';
-      }
-    });
-  }
-
-  let noticeEl = document.getElementById('todayPlanSettingsNotice');
-  if (!noticeEl) {
-    noticeEl = document.createElement('p');
-    noticeEl.id = 'todayPlanSettingsNotice';
-    noticeEl.className = 'text-xs mt-3';
-    noticeEl.style.color = 'var(--text-muted)';
-    noticeEl.textContent = 'تقدر تغير الخطة من الإعدادات';
-    tasksListEl.insertAdjacentElement('afterend', noticeEl);
-  } else {
-    noticeEl.textContent = 'تقدر تغير الخطة من الإعدادات';
-  }
 }
 
 function renderDashboard() {
+  hideDashboardQuickPlanBar();
   arrangeDashboardQuickActionButtons();
-  hideDashboardPlanControls();
 
   const displayName = (state.profile.name || '').trim() || 'بطل';
   const currentPlan = state.profile.plan || 'month';
+  const cp = state.customPlan || getDefaultState().customPlan;
+  const isCustomActive = Boolean(cp.active);
+
   const greetingEl = document.getElementById('greetingTitle');
   if (greetingEl) greetingEl.textContent = `مرحبا ${displayName}.`;
 
   const planSub = document.getElementById('activePlanSubtitle');
-  if (planSub) planSub.textContent = PLAN_LABELS[currentPlan] || PLAN_LABELS.month;
-
-  const days = calcDaysRemaining(state.profile.examDate);
-  const numEl = document.getElementById('daysRemainingNum');
-  const lblEl = document.getElementById('daysRemainingLabel');
-  const mobBadge = document.getElementById('mobileDaysBadge');
-
-  if (numEl && lblEl && mobBadge) {
-    if (days > 0) {
-      numEl.textContent = days;
-      lblEl.textContent = days === 1 ? 'يوم متبقٍ' : 'أيام متبقية';
-      mobBadge.textContent = `باقي ${days} ${days === 1 ? 'يوم' : 'أيام'}`;
-    } else if (days === 0) {
-      numEl.textContent = 'اليوم';
-      lblEl.textContent = 'موعد الاختبار';
-      mobBadge.textContent = 'الاختبار اليوم';
-    } else {
-      numEl.textContent = Math.abs(days);
-      lblEl.textContent = 'يوم مضى على التاريخ المحدد';
-      mobBadge.textContent = 'راجع التاريخ';
-    }
+  if (planSub) {
+    planSub.textContent = isCustomActive
+      ? `${cp.title || 'خطتي المخصصة'} (${cp.days} يوم • اليوم ${selectedCustomPlanDay})`
+      : getPlanDisplayName(currentPlan);
   }
 
-  const examCaption = document.getElementById('examDateCaption');
-  const sidebarDate = document.getElementById('sidebarExamDate');
-  if (examCaption) examCaption.textContent = `تاريخ الاختبار: ${state.profile.examDate || 'غير محدد'}`;
-  if (sidebarDate) sidebarDate.textContent = state.profile.examDate || 'غير محدد';
+  refreshExamCountdownAndWidgets(state.profile.examDate || '');
 
   const pct = calcOverallProgress();
   const allLessons = getCoreCurriculumLessons();
@@ -1975,41 +3844,185 @@ function renderDashboard() {
     `;
   }
 
-  updateTodayTasksHeaderAndNotice();
-
-  const todayItems = getPlanLessons(currentPlan);
-  const doneToday = todayItems.filter(item => state.completedLessons.includes(item.id)).length;
   const badgeEl = document.getElementById('todayTasksBadge');
-  if (badgeEl) badgeEl.textContent = `${doneToday} من ${todayItems.length} منجز`;
-
   const tasksListEl = document.getElementById('todayTasksList');
-  if (tasksListEl) {
-    tasksListEl.innerHTML = todayItems.map(item => {
-      const isDone = state.completedLessons.includes(item.id);
+
+  if (isCustomActive) {
+    const totalDays = Math.max(1, Math.min(90, parseInt(cp.days, 10) || 14));
+    if (selectedCustomPlanDay > totalDays) selectedCustomPlanDay = 1;
+
+    const daySel = getDayPlanSelections(selectedCustomPlanDay);
+    const dayTasks = Array.isArray(cp.dailyTasks?.[String(selectedCustomPlanDay)])
+      ? cp.dailyTasks[String(selectedCustomPlanDay)]
+      : [];
+
+    const lessonMap = new Map(getAllCurriculumLessonsCatalog().map(l => [l.id, l]));
+    const modelMap = new Map(getAllHassaniModelsCatalog().map(m => [m.id, m]));
+
+    const cardsHtml = [];
+
+    daySel.lessonIds.forEach(lid => {
+      const lObj = lessonMap.get(lid);
+      if (!lObj) return;
+      const isDone = daySel.completedLessonIds.includes(lid) || state.completedLessons.includes(lid);
       const vis = getCompletedLessonVisuals(isDone);
-      return `
+      cardsHtml.push(`
         <div data-completed-lesson="${isDone ? '1' : '0'}" style="${vis.cardStyle}" class="subtle-box rounded-xl p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 transition">
           <div class="space-y-1">
             <div class="flex flex-wrap items-center gap-2">
-              <span class="accent-badge text-[11px] font-semibold px-2.5 py-0.5 rounded-full">${item.sectionLabel}</span>
-              <span class="text-xs" style="color: var(--text-muted);">${item.duration}</span>
+              <span class="accent-badge text-[11px] font-semibold px-2.5 py-0.5 rounded-full">درس • ${escapeHtml(lObj.sectionLabel)}</span>
+              ${lObj.duration ? `<span class="text-xs" style="color: var(--text-muted);">${escapeHtml(lObj.duration)}</span>` : ''}
               ${vis.badgeHtml}
             </div>
-            <div class="font-bold text-sm ${vis.titleClass}">${escapeHtml(item.title)}</div>
+            <div class="font-bold text-sm ${vis.titleClass}">${escapeHtml(lObj.title)}</div>
+          </div>
+          <div class="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onclick="toggleDaySelectedLessonDone(${selectedCustomPlanDay}, '${lObj.id}')"
+              class="elevated-box px-3 py-2 rounded-xl text-xs font-semibold cursor-pointer"
+            >
+              ${isDone ? 'إلغاء' : 'إنجاز'}
+            </button>
+            <button
+              type="button"
+              onclick="jumpToLesson('${lObj.section}', '${lObj.id}')"
+              style="${vis.completeBtnStyle}"
+              class="${isDone ? '' : 'accent-btn'} px-4 py-2 rounded-xl text-xs font-semibold cursor-pointer transition"
+            >
+              ${isDone ? 'منجز ✓ • فتح الدرس' : 'ابدأ الآن'}
+            </button>
+          </div>
+        </div>
+      `);
+    });
+
+    daySel.modelIds.forEach(mid => {
+      const mObj = modelMap.get(mid);
+      if (!mObj) return;
+      const isDone = daySel.completedModelIds.includes(mid) || (state.completedHassaniModels || []).includes(mid);
+      const vis = getCompletedLessonVisuals(isDone);
+      cardsHtml.push(`
+        <div data-completed-lesson="${isDone ? '1' : '0'}" style="${vis.cardStyle}" class="subtle-box rounded-xl p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 transition">
+          <div class="space-y-1">
+            <div class="flex flex-wrap items-center gap-2">
+              <span class="accent-badge text-[11px] font-semibold px-2.5 py-0.5 rounded-full">نموذج • ${escapeHtml(mObj.sectionLabel)}</span>
+              ${vis.badgeHtml}
+            </div>
+            <div class="font-bold text-sm ${vis.titleClass}">${escapeHtml(mObj.title)}</div>
+          </div>
+          <div class="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onclick="toggleDaySelectedModelDone(${selectedCustomPlanDay}, '${mObj.id}')"
+              class="elevated-box px-3 py-2 rounded-xl text-xs font-semibold cursor-pointer"
+            >
+              ${isDone ? 'إلغاء' : 'إنجاز'}
+            </button>
+            <button
+              type="button"
+              onclick="navigateTo('hassani')"
+              style="${vis.completeBtnStyle}"
+              class="${isDone ? '' : 'accent-btn'} px-4 py-2 rounded-xl text-xs font-semibold cursor-pointer transition"
+            >
+              فتح النماذج
+            </button>
+          </div>
+        </div>
+      `);
+    });
+
+    dayTasks.forEach(task => {
+      const vis = getCompletedLessonVisuals(Boolean(task.done));
+      cardsHtml.push(`
+        <div data-completed-lesson="${task.done ? '1' : '0'}" style="${vis.cardStyle}" class="subtle-box rounded-xl p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 transition">
+          <div class="space-y-1">
+            <div class="flex flex-wrap items-center gap-2">
+              <span class="accent-badge text-[11px] font-semibold px-2.5 py-0.5 rounded-full">مهمة اليوم ${selectedCustomPlanDay}</span>
+              ${vis.badgeHtml}
+            </div>
+            <div class="font-bold text-sm ${task.done ? 'line-through opacity-75' : ''} ${vis.titleClass}">${escapeHtml(task.text)}</div>
           </div>
           <button
             type="button"
-            onclick="jumpToLesson('${item.section}', '${item.id}')"
-            style="${vis.completeBtnStyle}"
-            class="${isDone ? '' : 'accent-btn'} px-4 py-2 rounded-xl text-xs font-semibold cursor-pointer shrink-0 transition"
+            onclick="toggleCustomTaskDone(${selectedCustomPlanDay}, '${task.id}')"
+            class="elevated-box px-4 py-2 rounded-xl text-xs font-semibold cursor-pointer shrink-0"
           >
-            ${isDone ? 'منجز ✓ • فتح الدرس' : 'ابدأ الآن'}
+            ${task.done ? 'إلغاء الإنجاز' : 'تحديد كمنجز'}
           </button>
         </div>
-      `;
-    }).join('');
+      `);
+    });
+
+    const totalItems =
+      daySel.lessonIds.length +
+      daySel.modelIds.length +
+      dayTasks.length;
+
+    const doneItems =
+      daySel.lessonIds.filter(id => daySel.completedLessonIds.includes(id) || state.completedLessons.includes(id)).length +
+      daySel.modelIds.filter(id => daySel.completedModelIds.includes(id) || (state.completedHassaniModels || []).includes(id)).length +
+      dayTasks.filter(t => Boolean(t.done)).length;
+
+    if (badgeEl) {
+      badgeEl.textContent = totalItems
+        ? `اليوم ${selectedCustomPlanDay}: ${doneItems} من ${totalItems} منجز`
+        : `اليوم ${selectedCustomPlanDay}: لا توجد عناصر مضافة بعد`;
+    }
+
+    if (tasksListEl) {
+      tasksListEl.innerHTML = cardsHtml.length
+        ? cardsHtml.join('')
+        : `
+          <div class="subtle-box rounded-xl p-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+            <div class="space-y-1">
+              <div class="font-bold text-sm">${escapeHtml(cp.title || 'خطتي المخصصة')} — اليوم ${selectedCustomPlanDay}</div>
+              <p class="text-xs" style="color: var(--text-muted);">لم يتم إضافة دروس أو نماذج أو مهام لليوم ${selectedCustomPlanDay} بعد.</p>
+            </div>
+            <button
+              type="button"
+              onclick="navigateTo('plans')"
+              class="accent-btn px-4 py-2 rounded-xl text-xs font-semibold cursor-pointer shrink-0"
+            >
+              تحديد محتوى اليوم
+            </button>
+          </div>
+        `;
+    }
+  } else {
+    const todayItems = getPlanLessons(currentPlan);
+    const doneToday = todayItems.filter(item => state.completedLessons.includes(item.id)).length;
+    if (badgeEl) badgeEl.textContent = `${doneToday} من ${todayItems.length} منجز`;
+
+    if (tasksListEl) {
+      tasksListEl.innerHTML = todayItems.map(item => {
+        const isDone = state.completedLessons.includes(item.id);
+        const vis = getCompletedLessonVisuals(isDone);
+        return `
+          <div data-completed-lesson="${isDone ? '1' : '0'}" style="${vis.cardStyle}" class="subtle-box rounded-xl p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 transition">
+            <div class="space-y-1">
+              <div class="flex flex-wrap items-center gap-2">
+                <span class="accent-badge text-[11px] font-semibold px-2.5 py-0.5 rounded-full">${item.sectionLabel}</span>
+                <span class="text-xs" style="color: var(--text-muted);">${item.duration}</span>
+                ${vis.badgeHtml}
+              </div>
+              <div class="font-bold text-sm ${vis.titleClass}">${escapeHtml(item.title)}</div>
+            </div>
+            <button
+              type="button"
+              onclick="jumpToLesson('${item.section}', '${item.id}')"
+              style="${vis.completeBtnStyle}"
+              class="${isDone ? '' : 'accent-btn'} px-4 py-2 rounded-xl text-xs font-semibold cursor-pointer shrink-0 transition"
+            >
+              ${isDone ? 'منجز ✓ • فتح الدرس' : 'ابدأ الآن'}
+            </button>
+          </div>
+        `;
+      }).join('');
+    }
   }
 
+  hideDashboardQuickPlanBar();
   applySectionFade();
 }
 
@@ -2020,7 +4033,7 @@ function jumpToLesson(section, lessonId) {
 }
 
 /* =====================================================================
-   الخطة والوحدات (بدون فرض قفز السكرول عند الفتح أو التبديل الداخلي)
+   الخطة والوحدات
 ===================================================================== */
 function switchPlanSection(section) {
   activePlanSection = section;
@@ -2259,29 +4272,41 @@ function toggleLessonComplete(lessonId) {
 }
 
 /* =====================================================================
-   قسم "نماذج الحساني" (القرامر، الريدنق، الاستماع + البحث + الكويز + الإنجاز)
+   قسم "نماذج الحساني"
 ===================================================================== */
 (function () {
   const HASSANI_STORAGE_KEY = 'step_hassani_completed_v1';
 
-  const HASSANI_SECTIONS = [
+  const HASSANI_MAIN_SECTIONS = [
     { key: 'grammar', label: 'القرامر', prefix: 'قرامر الحساني' },
     { key: 'reading', label: 'الريدنق', prefix: 'ريدنق الحساني' },
     { key: 'listening', label: 'الاستماع', prefix: 'استماع الحساني' }
   ];
 
+  const FREQUENT_SUB_SECTIONS = [
+    { key: 'all', label: 'الكل' },
+    { key: 'grammar', label: 'القرامر' },
+    { key: 'reading', label: 'الريدنق' },
+    { key: 'listening', label: 'الاستماع' }
+  ];
+
   const HASSANI_MODELS = (() => {
-    const data = { grammar: [], reading: [], listening: [] };
-    HASSANI_SECTIONS.forEach(sec => {
+    const data = { grammar: [], reading: [], listening: [], frequent: [] };
+
+    HASSANI_MAIN_SECTIONS.forEach(secMeta => {
+      const secKey = secMeta.key;
       for (let i = 1; i <= 30; i++) {
         const num = String(i).padStart(2, '0');
-        const qId = `hq-${sec.key}-${i}`;
+        const qId = `hq-${secKey}-${i}`;
+        const sourceLabel = `نماذج الحساني (${secMeta.label})`;
         let sampleQuestion = null;
 
-        if (sec.key === 'grammar') {
+        if (secKey === 'grammar') {
           const isEven = i % 2 === 0;
           sampleQuestion = {
             id: qId,
+            source: sourceLabel,
+            isFrequent: false,
             prompt: isEven
               ? `Hassani Grammar Model #${num}: They ______ their homework before 8 PM yesterday.`
               : `Hassani Grammar Model #${num}: She usually ______ coffee in the morning.`,
@@ -2293,9 +4318,11 @@ function toggleLessonComplete(lessonId) {
               ? `نموذج ${num} (قرامر): حدث وقع قبل وقت محدد في الماضي يفضّل فيه الماضي التام (had + V3).`
               : `نموذج ${num} (قرامر): وجود usually مع فاعل مفرد (She) يتطلب مضارعاً بسيطاً بإضافة s.`
           };
-        } else if (sec.key === 'reading') {
+        } else if (secKey === 'reading') {
           sampleQuestion = {
             id: qId,
+            source: sourceLabel,
+            isFrequent: false,
             prompt: `Hassani Reading Model #${num}: Which strategy helps locate a specific date fastest in a passage?`,
             options: [
               'Scanning for numbers and capital letters',
@@ -2309,6 +4336,8 @@ function toggleLessonComplete(lessonId) {
         } else {
           sampleQuestion = {
             id: qId,
+            source: sourceLabel,
+            isFrequent: false,
             prompt: `Hassani Listening Model #${num}: Which pair of numbers is commonly confused in short audio clips?`,
             options: [
               'Fifteen (15) and fifty (50)',
@@ -2321,25 +4350,82 @@ function toggleLessonComplete(lessonId) {
           };
         }
 
-        data[sec.key].push({
-          id: `hassani-${sec.key}-${i}`,
+        const modelObj = {
+          id: `hassani-${secKey}-${i}`,
           number: i,
-          section: sec.key,
-          sectionLabel: sec.label,
-          title: `${sec.prefix} — نموذج ${num}`,
-          summary: `نموذج تجريبي رقم ${num} لقسم ${sec.label} ضمن سلسلة نماذج الحساني (بدون أسئلة).`,
-          notes: `محتوى تجريبي قابل للفتح خاص بالنموذج رقم ${num} في قسم ${sec.label}. يمكنك تحديده كمكتمل أو بدء كويز القسم.`,
+          section: secKey,
+          sectionLabel: secMeta.label,
+          source: sourceLabel,
+          isFrequent: false,
+          pdfUrl: `pdf/hassani-${secKey}-${num}.pdf`,
+          title: `${secMeta.prefix} — نموذج ${num}`,
+          summary: `اضغط على النموذج لفتح ملف PDF أو البدء على شكل كويز أو تحديده كمكتمل.`,
           questions: [sampleQuestion]
-        });
+        };
+
+        data[secKey].push(modelObj);
+        if (typeof registerCentralModelItem === 'function') {
+          registerCentralModelItem(modelObj);
+        }
       }
     });
+
+    const frequentGroups = [
+      { key: 'grammar', label: 'القرامر' },
+      { key: 'reading', label: 'الريدنق' },
+      { key: 'listening', label: 'الاستماع' }
+    ];
+
+    frequentGroups.forEach(fSec => {
+      [1, 2].forEach(idx => {
+        const title = `الأكثر تكراراً #${idx} (${fSec.label})`;
+        const modelObj = {
+          id: `hassani-frequent-${fSec.key}-${idx}`,
+          number: idx,
+          section: 'frequent',
+          targetSection: fSec.key,
+          targetSectionLabel: fSec.label,
+          sectionLabel: `الأكثر تكراراً • ${fSec.label}`,
+          source: `الأكثر تكراراً (${fSec.label})`,
+          isFrequent: true,
+          pdfUrl: `pdf/most-frequent-${fSec.key}-${idx}.pdf`,
+          title,
+          summary: `تجميعة الأسئلة الأكثر تكراراً في قسم ${fSec.label} — اضغط لعرض الخيارات.`,
+          questions: [
+            {
+              id: `hq-freq-${fSec.key}-${idx}`,
+              section: fSec.key,
+              source: title,
+              isFrequent: true,
+              prompt: `${title}: Select the most accurate answer for this recurring STEP pattern.`,
+              options: [
+                'Option A — Most frequent rule pattern',
+                'Option B — Distractor choice',
+                'Option C — Distractor choice',
+                'Option D — Distractor choice'
+              ],
+              correctIndex: 0,
+              explanation: `${title}: تدريب على الأنماط الأكثر تكراراً في قسم ${fSec.label}.`
+            }
+          ]
+        };
+
+        data.frequent.push(modelObj);
+        if (typeof registerCentralModelItem === 'function') {
+          registerCentralModelItem(modelObj);
+        }
+      });
+    });
+
     return data;
   })();
 
-  let activeHassaniTab = 'grammar';
+  let activeHassaniGroup = 'frequent';
+  let activeFullSectionTab = 'grammar';
+  let activeFrequentSubTab = 'all';
+  let expandedHassaniModelId = null;
   let hassaniSearchQuery = '';
   let hassaniSearchAllSections = false;
-  let expandedHassaniId = null;
 
   function getCompletedHassaniIds() {
     try {
@@ -2366,6 +4452,70 @@ function toggleLessonComplete(lessonId) {
 
   function isHassaniCompleted(modelId) {
     return getCompletedHassaniIds().includes(modelId);
+  }
+
+  function findHassaniModelById(modelId) {
+    return [
+      ...HASSANI_MODELS.grammar,
+      ...HASSANI_MODELS.reading,
+      ...HASSANI_MODELS.listening,
+      ...HASSANI_MODELS.frequent
+    ].find(m => m.id === modelId) || null;
+  }
+
+  function toggleHassaniModelCard(modelId) {
+    expandedHassaniModelId = expandedHassaniModelId === modelId ? null : modelId;
+
+    document.querySelectorAll('[data-hassani-card]').forEach(card => {
+      const id = card.getAttribute('data-hassani-card');
+      const isOpen = id === expandedHassaniModelId;
+      const trigger = card.querySelector('[data-hassani-trigger]');
+      const drawer = card.querySelector('[data-hassani-drawer]');
+      const chevron = card.querySelector('[data-hassani-chevron]');
+
+      if (trigger) trigger.setAttribute('aria-expanded', String(isOpen));
+      if (drawer) {
+        drawer.classList.toggle('hidden', !isOpen);
+        if (isOpen && typeof triggerSoftFade === 'function') {
+          triggerSoftFade(drawer);
+        }
+      }
+      if (chevron) chevron.classList.toggle('rotate-180', isOpen);
+    });
+  }
+
+  function openHassaniPdf(modelId) {
+    const model = findHassaniModelById(modelId);
+    if (!model) return;
+
+    const url = model.pdfUrl || `${model.id}.pdf`;
+    const win = window.open(url, '_blank', 'noopener,noreferrer');
+    if (!win && typeof showToast === 'function') {
+      showToast(`ملف PDF: ${url}`);
+    }
+  }
+
+  function startSingleHassaniModelQuiz(modelId) {
+    const model = findHassaniModelById(modelId);
+    if (!model) return;
+
+    const questions = Array.isArray(model.questions) ? model.questions : [];
+    if (!questions.length) {
+      if (typeof showToast === 'function') showToast('لا توجد أسئلة متاحة لهذا النموذج حالياً.');
+      return;
+    }
+
+    const quizSec = model.targetSection || (model.section === 'frequent' ? 'grammar' : model.section);
+    if (typeof startRunner === 'function') {
+      startRunner({
+        mode: 'hassani_quiz',
+        section: quizSec,
+        sectionLabel: model.sectionLabel,
+        title: `كويز: ${model.title}`,
+        lessonId: null,
+        questions
+      });
+    }
   }
 
   function getUnitLikeCompletedStyle(isCompleted) {
@@ -2418,49 +4568,115 @@ function toggleLessonComplete(lessonId) {
       sectionEl.innerHTML = `
         <div class="surface-card rounded-2xl p-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
           <div class="flex items-start gap-3.5">
-            <div class="subtle-box p-2.5 rounded-xl shrink-0">
-              ${HASSANI_SECTION_ICON_SVG}
-            </div>
+            ${HASSANI_HEADER_BADGE_ICON_SVG}
             <div class="space-y-1">
-              <h2 class="text-xl font-bold">نماذج الحساني</h2>
+              <h2 class="text-xl font-bold">نماذج الحساني والتجميعات</h2>
               <p class="text-xs sm:text-sm" style="color: var(--text-muted);">
-                30 نموذجاً تجريبياً قابلاً للفتح في كل قسم (القرامر، الريدنق، الاستماع) مع إمكانية بدء كويز القسم وتحديد الإنجاز.
+                اختر بين <strong>الأكثر تكراراً</strong> أو <strong>النماذج الأساسية</strong>، ثم اضغط على أي نموذج لفتح خياراته: <strong>فتح ملف PDF</strong>، <strong>بدء على شكل كويز</strong>، أو <strong>تحديد كمكتمل</strong>.
               </p>
             </div>
           </div>
           <div class="flex flex-wrap items-center gap-2 self-start sm:self-center">
             <span id="hassaniResultsCounter" class="accent-badge text-xs font-bold px-3 py-1 rounded-full">
-              30 نموذج
+              6 ملفات
             </span>
             <button
               type="button"
               id="hassaniStartSectionQuizBtn"
-              class="accent-btn px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold cursor-pointer transition"
+              class="accent-btn px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold cursor-pointer transition inline-flex items-center gap-1.5"
             >
-              بدء على شكل كويز
+              ${QUIZ_ACTION_ICON_SVG}
+              <span>بدء كويز القسم</span>
             </button>
           </div>
         </div>
 
-        <div class="surface-card rounded-2xl p-4 sm:p-5 space-y-4">
-          <div class="grid grid-cols-3 gap-2.5" id="hassaniTabsRow">
-            <button type="button" data-hassani-tab="grammar" class="hassani-tab-btn py-2.5 px-3 rounded-xl text-xs sm:text-sm font-semibold cursor-pointer transition text-center">
-              القرامر (30)
-            </button>
-            <button type="button" data-hassani-tab="reading" class="hassani-tab-btn py-2.5 px-3 rounded-xl text-xs sm:text-sm font-semibold cursor-pointer transition text-center">
-              الريدنق (30)
-            </button>
-            <button type="button" data-hassani-tab="listening" class="hassani-tab-btn py-2.5 px-3 rounded-xl text-xs sm:text-sm font-semibold cursor-pointer transition text-center">
-              الاستماع (30)
-            </button>
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
+          <div id="fullModelsSelectorCard" class="lg:col-span-5 surface-card rounded-2xl p-5 flex flex-col justify-between gap-4 cursor-pointer" role="button" tabindex="0">
+            <div class="flex items-start justify-between gap-3">
+              <div class="flex items-start gap-3">
+                <span class="accent-badge w-10 h-10 rounded-xl inline-flex items-center justify-center shrink-0">
+                  ${FULL_MODELS_ICON_SVG}
+                </span>
+                <div class="space-y-1">
+                  <span class="subtle-box text-[11px] font-semibold px-2.5 py-0.5 rounded-full inline-block">90 نموذج • 3 أقسام</span>
+                  <h3 class="text-base sm:text-lg font-bold">النماذج الأساسية</h3>
+                  <p class="text-xs leading-relaxed" style="color: var(--text-muted);">
+                    نماذج الحساني الأساسية في القرامر، الريدنق، والاستماع (30 نموذج لكل قسم).
+                  </p>
+                </div>
+              </div>
+              <span id="fullModelsActivePill" class="subtle-box text-[11px] font-bold px-2.5 py-1 rounded-full shrink-0">عرض</span>
+            </div>
           </div>
 
-          <div class="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
+          <div id="frequentMainSelectorCard" class="lg:col-span-7 surface-card rounded-2xl p-5 flex flex-col justify-between gap-4 cursor-pointer" role="button" tabindex="0">
+            <div class="flex items-start justify-between gap-3">
+              <div class="flex items-start gap-3">
+                <span class="accent-badge w-10 h-10 rounded-xl inline-flex items-center justify-center shrink-0">
+                  ${FREQUENT_STAR_ICON_SVG}
+                </span>
+                <div class="space-y-1">
+                  <div class="flex flex-wrap items-center gap-2">
+                    <h3 class="text-lg sm:text-xl font-extrabold">الأكثر تكراراً</h3>
+                    <span class="accent-badge text-[11px] font-bold px-2.5 py-0.5 rounded-full">قسم رئيسي • 6 ملفات</span>
+                  </div>
+                  <p class="text-xs sm:text-sm leading-relaxed" style="color: var(--text-secondary);">
+                    الأسئلة والنماذج الأكثر تكراراً في الاختبار مقسمة حسب الأقسام (القرامر، الريدنق، الاستماع).
+                  </p>
+                </div>
+              </div>
+              <span id="frequentMainActivePill" class="accent-btn text-xs font-bold px-3 py-1 rounded-xl shrink-0">نشط</span>
+            </div>
+          </div>
+        </div>
+
+        <div id="hassaniActiveGroupContent" class="space-y-4">
+          <div id="frequentGroupPanel" class="surface-card rounded-2xl p-4 sm:p-5 space-y-3">
+            <div class="flex items-center justify-between gap-2">
+              <span class="text-xs sm:text-sm font-bold">أقسام الأكثر تكراراً</span>
+              <span class="text-[11px]" style="color: var(--text-muted);">اختر القسم لعرض ملفاته</span>
+            </div>
+            <div class="grid grid-cols-2 sm:grid-cols-4 gap-2" id="frequentSubTabsRow">
+              <button type="button" data-freq-sub="all" class="freq-sub-btn py-2.5 px-3 rounded-xl text-xs sm:text-sm font-semibold cursor-pointer text-center">
+                الكل (6)
+              </button>
+              <button type="button" data-freq-sub="grammar" class="freq-sub-btn py-2.5 px-3 rounded-xl text-xs sm:text-sm font-semibold cursor-pointer text-center">
+                القرامر (2)
+              </button>
+              <button type="button" data-freq-sub="reading" class="freq-sub-btn py-2.5 px-3 rounded-xl text-xs sm:text-sm font-semibold cursor-pointer text-center">
+                الريدنق (2)
+              </button>
+              <button type="button" data-freq-sub="listening" class="freq-sub-btn py-2.5 px-3 rounded-xl text-xs sm:text-sm font-semibold cursor-pointer text-center">
+                الاستماع (2)
+              </button>
+            </div>
+          </div>
+
+          <div id="fullModelsGroupPanel" class="hidden surface-card rounded-2xl p-4 sm:p-5 space-y-3">
+            <div class="flex items-center justify-between gap-2">
+              <span class="text-xs sm:text-sm font-bold">أقسام النماذج الأساسية (30 نموذج لكل قسم)</span>
+              <span class="text-[11px]" style="color: var(--text-muted);">اختر القسم لعرض النماذج</span>
+            </div>
+            <div class="grid grid-cols-3 gap-2.5" id="fullSectionTabsRow">
+              <button type="button" data-full-sec="grammar" class="full-sec-btn py-2.5 px-3 rounded-xl text-xs sm:text-sm font-semibold cursor-pointer text-center">
+                القرامر (30)
+              </button>
+              <button type="button" data-full-sec="reading" class="full-sec-btn py-2.5 px-3 rounded-xl text-xs sm:text-sm font-semibold cursor-pointer text-center">
+                الريدنق (30)
+              </button>
+              <button type="button" data-full-sec="listening" class="full-sec-btn py-2.5 px-3 rounded-xl text-xs sm:text-sm font-semibold cursor-pointer text-center">
+                الاستماع (30)
+              </button>
+            </div>
+          </div>
+
+          <div class="surface-card rounded-2xl p-4 flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
             <div class="relative flex-1">
               <input
                 type="search"
                 id="hassaniSearchInput"
-                placeholder="ابحث برقم النموذج أو العنوان (مثال: 05 أو قرامر أو نموذج 12)..."
+                placeholder="ابحث برقم النموذج أو العنوان (مثال: 05 أو قرامر أو الأكثر تكراراً)..."
                 class="w-full subtle-box rounded-xl px-4 py-2.5 text-xs sm:text-sm outline-none"
               />
             </div>
@@ -2468,7 +4684,7 @@ function toggleLessonComplete(lessonId) {
             <button
               type="button"
               id="hassaniScopeBtn"
-              class="subtle-box px-3.5 py-2.5 rounded-xl text-xs font-semibold cursor-pointer shrink-0 transition"
+              class="subtle-box px-3.5 py-2.5 rounded-xl text-xs font-semibold cursor-pointer shrink-0"
             >
               القسم الحالي
             </button>
@@ -2476,21 +4692,57 @@ function toggleLessonComplete(lessonId) {
             <button
               type="button"
               id="hassaniClearSearchBtn"
-              class="elevated-box px-3.5 py-2.5 rounded-xl text-xs font-semibold cursor-pointer shrink-0 transition hidden"
+              class="elevated-box px-3.5 py-2.5 rounded-xl text-xs font-semibold cursor-pointer shrink-0 hidden"
             >
               مسح البحث
             </button>
           </div>
-        </div>
 
-        <div id="hassaniModelsList" class="space-y-3"></div>
+          <div id="hassaniModelsList" class="space-y-3"></div>
+        </div>
       `;
 
-      sectionEl.querySelectorAll('.hassani-tab-btn').forEach(btn => {
+      const selectGroup = (groupKey) => {
+        const groupChanged = activeHassaniGroup !== groupKey;
+        activeHassaniGroup = groupKey;
+        expandedHassaniModelId = null;
+        renderHassaniModelsSection(groupChanged);
+      };
+
+      const freqCard = sectionEl.querySelector('#frequentMainSelectorCard');
+      const fullCard = sectionEl.querySelector('#fullModelsSelectorCard');
+
+      freqCard?.addEventListener('click', () => selectGroup('frequent'));
+      freqCard?.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          selectGroup('frequent');
+        }
+      });
+
+      fullCard?.addEventListener('click', () => selectGroup('full'));
+      fullCard?.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          selectGroup('full');
+        }
+      });
+
+      sectionEl.querySelectorAll('.freq-sub-btn').forEach(btn => {
         btn.addEventListener('click', () => {
-          activeHassaniTab = btn.dataset.hassaniTab;
-          expandedHassaniId = null;
-          renderHassaniModelsSection();
+          activeHassaniGroup = 'frequent';
+          activeFrequentSubTab = btn.dataset.freqSub;
+          expandedHassaniModelId = null;
+          renderHassaniModelsSection(false);
+        });
+      });
+
+      sectionEl.querySelectorAll('.full-sec-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          activeHassaniGroup = 'full';
+          activeFullSectionTab = btn.dataset.fullSec;
+          expandedHassaniModelId = null;
+          renderHassaniModelsSection(false);
         });
       });
 
@@ -2511,7 +4763,7 @@ function toggleLessonComplete(lessonId) {
           if (clearBtn) {
             clearBtn.classList.toggle('hidden', !hassaniSearchQuery);
           }
-          renderHassaniModelsSection();
+          renderHassaniModelsSection(false);
         });
       }
 
@@ -2519,7 +4771,7 @@ function toggleLessonComplete(lessonId) {
         scopeBtn.addEventListener('click', () => {
           hassaniSearchAllSections = !hassaniSearchAllSections;
           scopeBtn.textContent = hassaniSearchAllSections ? 'بحث في كل الأقسام' : 'القسم الحالي';
-          renderHassaniModelsSection();
+          renderHassaniModelsSection(false);
         });
       }
 
@@ -2531,20 +4783,60 @@ function toggleLessonComplete(lessonId) {
             searchInput.focus();
           }
           clearBtn.classList.add('hidden');
-          renderHassaniModelsSection();
+          renderHassaniModelsSection(false);
         });
       }
     }
   }
 
+  function applyProfessionalSelectionFrame(cardEl, isSelected) {
+    if (!cardEl) return;
+    const isDark = typeof isDarkThemeActive === 'function'
+      ? isDarkThemeActive()
+      : document.documentElement.classList.contains('dark');
+
+    if (isSelected) {
+      cardEl.style.setProperty(
+        'border',
+        isDark ? '2.5px solid #a5b4fc' : '2.5px solid #4347b6',
+        'important'
+      );
+      cardEl.style.setProperty(
+        'box-shadow',
+        isDark
+          ? '0 0 0 4px rgba(129, 140, 248, 0.24), 0 12px 26px rgba(15, 23, 42, 0.5)'
+          : '0 0 0 4px rgba(67, 71, 182, 0.16), 0 10px 22px rgba(67, 71, 182, 0.15)',
+        'important'
+      );
+      cardEl.style.setProperty(
+        'background-color',
+        isDark ? 'rgba(99, 102, 241, 0.10)' : 'rgba(67, 71, 182, 0.04)',
+        'important'
+      );
+    } else {
+      cardEl.style.removeProperty('border');
+      cardEl.style.removeProperty('box-shadow');
+      cardEl.style.removeProperty('background-color');
+    }
+  }
+
   function getFilteredHassaniModels() {
-    const sourceList = hassaniSearchAllSections
-      ? [
-          ...HASSANI_MODELS.grammar,
-          ...HASSANI_MODELS.reading,
-          ...HASSANI_MODELS.listening
-        ]
-      : (HASSANI_MODELS[activeHassaniTab] || []);
+    let sourceList = [];
+
+    if (hassaniSearchAllSections) {
+      sourceList = [
+        ...HASSANI_MODELS.frequent,
+        ...HASSANI_MODELS.grammar,
+        ...HASSANI_MODELS.reading,
+        ...HASSANI_MODELS.listening
+      ];
+    } else if (activeHassaniGroup === 'frequent') {
+      sourceList = HASSANI_MODELS.frequent.filter(item =>
+        activeFrequentSubTab === 'all' ? true : item.targetSection === activeFrequentSubTab
+      );
+    } else {
+      sourceList = HASSANI_MODELS[activeFullSectionTab] || [];
+    }
 
     const q = hassaniSearchQuery.toLowerCase();
     if (!q) return sourceList;
@@ -2553,7 +4845,7 @@ function toggleLessonComplete(lessonId) {
     const parsedNum = numericMatch ? parseInt(q, 10) : null;
 
     return sourceList.filter(item => {
-      const haystack = `${item.title} ${item.summary} ${item.notes} ${item.sectionLabel} ${item.number}`.toLowerCase();
+      const haystack = `${item.title} ${item.summary} ${item.sectionLabel} ${item.source} ${item.number}`.toLowerCase();
       if (haystack.includes(q)) return true;
       if (parsedNum !== null && item.number === parsedNum) return true;
       return false;
@@ -2569,16 +4861,29 @@ function toggleLessonComplete(lessonId) {
       return;
     }
 
-    const secMeta = HASSANI_SECTIONS.find(s => s.key === activeHassaniTab) || HASSANI_SECTIONS[0];
-    const quizTitle = hassaniSearchAllSections
-      ? 'كويز نماذج الحساني — جميع الأقسام'
-      : `كويز نماذج الحساني — ${secMeta.label}`;
+    let quizTitle = 'كويز نماذج الحساني';
+    let sectionLabel = 'نماذج الحساني';
+    let runnerSection = 'grammar';
+
+    if (hassaniSearchAllSections) {
+      quizTitle = 'كويز شامل — جميع الأقسام';
+    } else if (activeHassaniGroup === 'frequent') {
+      const subObj = FREQUENT_SUB_SECTIONS.find(s => s.key === activeFrequentSubTab) || FREQUENT_SUB_SECTIONS[0];
+      quizTitle = `كويز الأكثر تكراراً — ${subObj.label}`;
+      sectionLabel = `الأكثر تكراراً • ${subObj.label}`;
+      runnerSection = activeFrequentSubTab === 'all' ? 'grammar' : activeFrequentSubTab;
+    } else {
+      const secMeta = HASSANI_MAIN_SECTIONS.find(s => s.key === activeFullSectionTab) || HASSANI_MAIN_SECTIONS[0];
+      quizTitle = `كويز ${secMeta.label}`;
+      sectionLabel = secMeta.label;
+      runnerSection = activeFullSectionTab;
+    }
 
     if (typeof startRunner === 'function') {
       startRunner({
         mode: 'hassani_quiz',
-        section: activeHassaniTab,
-        sectionLabel: hassaniSearchAllSections ? 'نماذج الحساني' : `نماذج الحساني • ${secMeta.label}`,
+        section: runnerSection,
+        sectionLabel,
         title: quizTitle,
         lessonId: null,
         questions
@@ -2602,36 +4907,57 @@ function toggleLessonComplete(lessonId) {
     }
 
     setCompletedHassaniIds(current);
-    renderHassaniModelsSection();
+    renderHassaniModelsSection(false);
 
     if (typeof showToast === 'function') {
       showToast(nowCompleted ? 'تم تحديد النموذج كمكتمل.' : 'تم إلغاء تحديد الإتمام.');
     }
   }
 
-  function toggleHassaniModel(modelId) {
-    expandedHassaniId = expandedHassaniId === modelId ? null : modelId;
-
-    document.querySelectorAll('[data-hassani-card]').forEach(card => {
-      const id = card.getAttribute('data-hassani-card');
-      const isOpen = id === expandedHassaniId;
-      const trigger = card.querySelector('[data-hassani-trigger]');
-      const body = card.querySelector('[data-hassani-body]');
-      const arrow = card.querySelector('[data-hassani-arrow]');
-
-      if (trigger) trigger.setAttribute('aria-expanded', String(isOpen));
-      if (body) body.classList.toggle('hidden', !isOpen);
-      if (arrow) arrow.style.transform = isOpen ? 'rotate(180deg)' : 'rotate(0deg)';
-    });
-  }
-
-  function renderHassaniModelsSection() {
+  function renderHassaniModelsSection(animateMainGroupSwitch = false) {
     ensureHassaniSectionStructure();
     if (typeof ensureExtraNavButtonsExist === 'function') ensureExtraNavButtonsExist();
 
-    document.querySelectorAll('.hassani-tab-btn').forEach(btn => {
-      const isActive = btn.dataset.hassaniTab === activeHassaniTab;
-      btn.className = `hassani-tab-btn py-2.5 px-3 rounded-xl text-xs sm:text-sm font-semibold cursor-pointer transition text-center ${isActive ? 'accent-btn' : 'subtle-box'}`;
+    const isFrequentActive = activeHassaniGroup === 'frequent';
+    const freqCard = document.getElementById('frequentMainSelectorCard');
+    const fullCard = document.getElementById('fullModelsSelectorCard');
+    const freqPill = document.getElementById('frequentMainActivePill');
+    const fullPill = document.getElementById('fullModelsActivePill');
+    const freqPanel = document.getElementById('frequentGroupPanel');
+    const fullPanel = document.getElementById('fullModelsGroupPanel');
+    const groupContent = document.getElementById('hassaniActiveGroupContent');
+
+    applyProfessionalSelectionFrame(freqCard, isFrequentActive);
+    applyProfessionalSelectionFrame(fullCard, !isFrequentActive);
+
+    if (freqPill) {
+      freqPill.textContent = isFrequentActive ? 'محدد' : 'عرض';
+      freqPill.className = isFrequentActive
+        ? 'accent-btn text-xs font-bold px-3 py-1 rounded-xl shrink-0'
+        : 'subtle-box text-xs font-bold px-3 py-1 rounded-xl shrink-0';
+    }
+    if (fullPill) {
+      fullPill.textContent = !isFrequentActive ? 'محدد' : 'عرض';
+      fullPill.className = !isFrequentActive
+        ? 'accent-btn text-xs font-bold px-3 py-1 rounded-xl shrink-0'
+        : 'subtle-box text-[11px] font-bold px-2.5 py-1 rounded-full shrink-0';
+    }
+
+    if (freqPanel) freqPanel.classList.toggle('hidden', !isFrequentActive);
+    if (fullPanel) fullPanel.classList.toggle('hidden', isFrequentActive);
+
+    if (animateMainGroupSwitch && typeof triggerSoftFade === 'function') {
+      triggerSoftFade(groupContent);
+    }
+
+    document.querySelectorAll('.freq-sub-btn').forEach(btn => {
+      const isSubActive = isFrequentActive && btn.dataset.freqSub === activeFrequentSubTab;
+      btn.className = `freq-sub-btn py-2.5 px-3 rounded-xl text-xs sm:text-sm font-semibold cursor-pointer text-center ${isSubActive ? 'accent-btn' : 'subtle-box'}`;
+    });
+
+    document.querySelectorAll('.full-sec-btn').forEach(btn => {
+      const isFullActive = !isFrequentActive && btn.dataset.fullSec === activeFullSectionTab;
+      btn.className = `full-sec-btn py-2.5 px-3 rounded-xl text-xs sm:text-sm font-semibold cursor-pointer text-center ${isFullActive ? 'accent-btn' : 'subtle-box'}`;
     });
 
     const listEl = document.getElementById('hassaniModelsList');
@@ -2659,7 +4985,6 @@ function toggleLessonComplete(lessonId) {
           <p class="text-xs" style="color: var(--text-muted);">جرّب كلمة أو رقم آخر، أو بدّل نطاق البحث.</p>
         </div>
       `;
-      if (typeof applySectionFade === 'function') applySectionFade();
       return;
     }
 
@@ -2668,8 +4993,8 @@ function toggleLessonComplete(lessonId) {
       : '';
 
     listEl.innerHTML = filtered.map(item => {
-      const isOpen = expandedHassaniId === item.id;
       const isCompleted = isHassaniCompleted(item.id);
+      const isOpen = expandedHassaniModelId === item.id;
       const numLabel = String(item.number).padStart(2, '0');
       const vis = getUnitLikeCompletedStyle(isCompleted);
       const btnStyle = isCompleted ? vis.completeBtnStyle : idleBtnStyle;
@@ -2678,43 +5003,60 @@ function toggleLessonComplete(lessonId) {
         <div data-hassani-card="${item.id}" data-completed-lesson="${isCompleted ? '1' : '0'}" style="${vis.cardStyle}" class="surface-card rounded-2xl overflow-hidden transition">
           <button
             type="button"
-            data-hassani-trigger
+            data-hassani-trigger="${item.id}"
             aria-expanded="${isOpen}"
             class="w-full p-4 sm:p-5 flex items-center justify-between gap-3 text-right cursor-pointer hover:opacity-95 transition"
           >
-            <div class="flex items-center gap-3 min-w-0">
+            <div class="flex items-start sm:items-center gap-3 min-w-0">
               <span class="accent-badge text-xs font-bold px-2.5 py-1 rounded-lg shrink-0">#${numLabel}</span>
-              <div class="min-w-0 space-y-0.5">
+              <div class="min-w-0 space-y-1">
                 <div class="flex flex-wrap items-center gap-2">
                   <span class="font-bold text-sm sm:text-base ${vis.titleClass}">${escapeHtml(item.title)}</span>
                   ${vis.badgeHtml}
-                  ${hassaniSearchAllSections ? `<span class="text-[11px] px-2 py-0.5 rounded-full subtle-box">${escapeHtml(item.sectionLabel)}</span>` : ''}
+                  ${(hassaniSearchAllSections || isFrequentActive) ? `<span class="text-[11px] px-2 py-0.5 rounded-full subtle-box">${escapeHtml(item.sectionLabel)}</span>` : ''}
                 </div>
-                <div class="text-xs truncate" style="color: var(--text-muted);">${escapeHtml(item.summary)}</div>
+                <div class="text-xs" style="color: var(--text-muted);">${escapeHtml(item.summary)}</div>
               </div>
             </div>
 
-            <svg data-hassani-arrow class="w-5 h-5 shrink-0 transition-transform duration-200" style="color: ${isCompleted ? '#34d399' : 'var(--text-secondary)'}; transform: rotate(${isOpen ? '180deg' : '0deg'});" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7" />
-            </svg>
+            <div class="flex items-center gap-2 shrink-0">
+              <span class="text-[11px] font-semibold hidden sm:inline" style="color: var(--text-muted);">
+                ${isOpen ? 'إغلاق الخيارات' : 'اضغط للخيارات'}
+              </span>
+              <svg data-hassani-chevron class="w-5 h-5 shrink-0 transition-transform duration-200 ${isOpen ? 'rotate-180' : ''}" style="color: ${isCompleted ? '#34d399' : 'var(--text-secondary)'};" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7" />
+              </svg>
+            </div>
           </button>
 
-          <div data-hassani-body class="${isOpen ? '' : 'hidden'} px-4 sm:px-5 pb-5 pt-2 border-t space-y-4" style="border-color: var(--border-color);">
-            <div class="subtle-box rounded-xl p-4 space-y-2">
-              <div class="text-xs font-bold" style="color: var(--accent-text);">
-                ${escapeHtml(item.sectionLabel)} • نموذج تجريبي (${numLabel} / 30)
-              </div>
-              <p class="text-xs sm:text-sm leading-relaxed" style="color: var(--text-secondary);">
-                ${escapeHtml(item.notes)}
-              </p>
+          <div data-hassani-drawer class="${isOpen ? '' : 'hidden'} px-4 sm:px-5 pb-4 sm:pb-5 pt-3 border-t space-y-3" style="border-color: var(--border-color);">
+            <div class="text-xs" style="color: var(--text-secondary);">
+              اختر طريقة المذاكرة لهذا النموذج:
             </div>
+            <div class="flex flex-wrap items-center gap-2.5">
+              <button
+                type="button"
+                data-hassani-pdf-btn="${item.id}"
+                class="elevated-box px-4 py-2.5 rounded-xl text-xs sm:text-sm font-semibold cursor-pointer transition inline-flex items-center gap-2"
+              >
+                ${PDF_ACTION_ICON_SVG}
+                <span>فتح ملف PDF</span>
+              </button>
 
-            <div class="flex items-center justify-end">
+              <button
+                type="button"
+                data-hassani-quiz-btn="${item.id}"
+                class="accent-btn px-4 py-2.5 rounded-xl text-xs sm:text-sm font-semibold cursor-pointer transition inline-flex items-center gap-2"
+              >
+                ${QUIZ_ACTION_ICON_SVG}
+                <span>بدء على شكل كويز</span>
+              </button>
+
               <button
                 type="button"
                 data-hassani-complete-btn="${item.id}"
                 style="${btnStyle}"
-                class="text-xs sm:text-sm px-4 py-2 rounded-xl font-semibold cursor-pointer transition"
+                class="text-xs sm:text-sm px-4 py-2.5 rounded-xl font-semibold cursor-pointer transition"
               >
                 ${isCompleted ? 'مكتمل ✓' : 'تحديد كمكتمل'}
               </button>
@@ -2724,13 +5066,29 @@ function toggleLessonComplete(lessonId) {
       `;
     }).join('');
 
-    listEl.querySelectorAll('[data-hassani-trigger]').forEach(btn => {
+    listEl.querySelectorAll('[data-hassani-trigger]').forEach(trigger => {
+      trigger.addEventListener('click', (e) => {
+        e.preventDefault();
+        const modelId = trigger.getAttribute('data-hassani-trigger');
+        if (modelId) toggleHassaniModelCard(modelId);
+      });
+    });
+
+    listEl.querySelectorAll('[data-hassani-pdf-btn]').forEach(btn => {
       btn.addEventListener('click', (e) => {
         e.preventDefault();
-        const card = btn.closest('[data-hassani-card]');
-        if (card) {
-          toggleHassaniModel(card.getAttribute('data-hassani-card'));
-        }
+        e.stopPropagation();
+        const modelId = btn.getAttribute('data-hassani-pdf-btn');
+        if (modelId) openHassaniPdf(modelId);
+      });
+    });
+
+    listEl.querySelectorAll('[data-hassani-quiz-btn]').forEach(btn => {
+      btn.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        const modelId = btn.getAttribute('data-hassani-quiz-btn');
+        if (modelId) startSingleHassaniModelQuiz(modelId);
       });
     });
 
@@ -2739,50 +5097,13 @@ function toggleLessonComplete(lessonId) {
         e.preventDefault();
         e.stopPropagation();
         const modelId = btn.getAttribute('data-hassani-complete-btn');
-        if (modelId) {
-          toggleHassaniModelComplete(modelId);
-        }
+        if (modelId) toggleHassaniModelComplete(modelId);
       });
     });
-
-    if (typeof applySectionFade === 'function') applySectionFade();
   }
 
   window.renderHassaniModelsSection = renderHassaniModelsSection;
 })();
-
-function commitLessonCompleteToggle(lessonId) {
-  const idx = state.completedLessons.indexOf(lessonId);
-  if (idx === -1) {
-    state.completedLessons.push(lessonId);
-    showToast('تم تحديد الدرس كمكتمل وحفظه على حسابك.');
-  } else {
-    state.completedLessons.splice(idx, 1);
-    showToast('تم إلغاء تحديد الإتمام.');
-  }
-  saveState();
-  renderPlanSection();
-  renderDashboard();
-}
-
-function toggleLessonComplete(lessonId) {
-  const alreadyDone = state.completedLessons.includes(lessonId);
-  if (alreadyDone) {
-    commitLessonCompleteToggle(lessonId);
-    return;
-  }
-
-  const lesson = findLessonById(lessonId);
-  const hasQuiz = Boolean(lesson && Array.isArray(lesson.questions) && lesson.questions.length > 0);
-  const quizSolved = state.completedQuizzes.includes(lessonId);
-
-  if (hasQuiz && !quizSolved) {
-    openUnfinishedQuizModal(lessonId);
-    return;
-  }
-
-  commitLessonCompleteToggle(lessonId);
-}
 
 /* =====================================================================
    قسم اختبارات محاكية
@@ -2795,12 +5116,12 @@ function renderMocksSection() {
   const draftMocks = [
     {
       title: 'نموذج محاكاة شامل — التصور الأولي',
-      meta: 'مدة مقترحة: 150 دقيقة • قرامر + قراءة + استماع',
+      meta: 'مدة مقترحة: 150 دقيقة',
       desc: 'نموذج تجريبي يوضح آلية المحاكاة الكاملة بزمن محدد وتقسيم متوازن للأسئلة (قيد الإنشاء).'
     },
     {
       title: 'محاكاة سريعة للتركيز والسرعة',
-      meta: 'مدة مقترحة: 45 دقيقة • تدريب على إدارة الوقت',
+      meta: 'مدة مقترحة: 45 دقيقة',
       desc: 'فكرة اختبار قصير لقياس سرعة الحل قبل الاختبار الفعلي مع حفظ الأخطاء تلقائياً في بنك الأخطاء (قيد الإنشاء).'
     }
   ];
@@ -2844,6 +5165,46 @@ function isTelegramResourceLink(link) {
   );
 }
 
+function getCleanImportantLinks() {
+  const rawLinks = typeof IMPORTANT_LINKS !== 'undefined' && Array.isArray(IMPORTANT_LINKS)
+    ? IMPORTANT_LINKS
+    : [];
+
+  const filtered = rawLinks.filter(link => {
+    const combined = `${link?.title || ''} ${link?.subtitle || ''}`.toLowerCase();
+    if (combined.includes('مشرف') || combined.includes('المشرفين') || combined.includes('إدارة القروب')) {
+      return false;
+    }
+    return true;
+  });
+
+  const normalized = filtered.map(link => {
+    const titleLower = `${link?.title || ''} ${link?.url || ''}`.toLowerCase();
+    if (titleLower.includes('الحساني') || titleLower.includes('hassani')) {
+      return {
+        ...link,
+        subtitle: 'مصدر التجميعات وصاحب النماذج وتحديثات عن اختبار ستيب'
+      };
+    }
+    return link;
+  });
+
+  if (normalized.length) return normalized;
+
+  return [
+    {
+      title: 'قناة تجميعات ستيب الحساني',
+      subtitle: 'مصدر التجميعات وصاحب النماذج وتحديثات عن اختبار ستيب',
+      url: 'https://t.me/STEP_5117'
+    },
+    {
+      title: 'قروب مناقشة ومساعدة STEP (@STEP_5117)',
+      subtitle: 'تجمع الطلاب لمناقشة الأسئلة والتجارب والاستفسارات',
+      url: 'https://t.me/STEP_5117'
+    }
+  ];
+}
+
 function renderLinksSection() {
   ensureExtraViewsExist();
   ensureExtraNavButtonsExist();
@@ -2851,35 +5212,31 @@ function renderLinksSection() {
   const grid = document.getElementById('importantLinksGrid');
   if (!grid) return;
 
-  const links = typeof IMPORTANT_LINKS !== 'undefined' && Array.isArray(IMPORTANT_LINKS)
-    ? IMPORTANT_LINKS
-    : [];
+  const links = getCleanImportantLinks();
 
-  if (links.length) {
-    grid.innerHTML = links.map(link => {
-      const hasTelegramMark = isTelegramResourceLink(link);
-      return `
-        <div class="surface-card rounded-2xl p-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-          <div class="space-y-1.5">
-            <div class="flex flex-wrap items-center gap-2">
-              <span class="font-bold text-base">${escapeHtml(link.title || '')}</span>
-              ${hasTelegramMark ? getTelegramMarkHtml() : ''}
-            </div>
-            <p class="text-xs" style="color: var(--text-muted);">${escapeHtml(link.subtitle || '')}</p>
+  grid.innerHTML = links.map(link => {
+    const hasTelegramMark = isTelegramResourceLink(link);
+    return `
+      <div class="surface-card rounded-2xl p-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+        <div class="space-y-1.5">
+          <div class="flex flex-wrap items-center gap-2">
+            <span class="font-bold text-base">${escapeHtml(link.title || '')}</span>
+            ${hasTelegramMark ? getTelegramMarkHtml() : ''}
           </div>
-          <a
-            href="${link.url || '#'}"
-            target="_blank"
-            rel="noopener noreferrer"
-            class="accent-btn px-4 py-2.5 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 shrink-0"
-          >
-            ${hasTelegramMark ? `${getTelegramIconSvg('w-3.5 h-3.5')}<span>فتح في تيليجرام</span>` : '<span>فتح الرابط</span>'}
-            <span>↗</span>
-          </a>
+          <p class="text-xs" style="color: var(--text-muted);">${escapeHtml(link.subtitle || '')}</p>
         </div>
-      `;
-    }).join('');
-  }
+        <a
+          href="${link.url || '#'}"
+          target="_blank"
+          rel="noopener noreferrer"
+          class="accent-btn px-4 py-2.5 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 shrink-0"
+        >
+          ${hasTelegramMark ? `${getTelegramIconSvg('w-3.5 h-3.5')}<span>فتح في تيليجرام</span>` : '<span>فتح الرابط</span>'}
+          <span>↗</span>
+        </a>
+      </div>
+    `;
+  }).join('');
 
   applySectionFade();
 }
@@ -3250,24 +5607,23 @@ function renderRunner() {
           return `
             <button
               type="button"
-              ${hasAnswered ? 'disabled' : `onclick="runnerPickOption(${idx})"`}
-              class="w-full text-left font-en text-sm sm:text-base p-4 rounded-xl transition ${cls}"
+              ${hasAnswered ? 'disabled' : `onclick="answerRunnerQuestion(${idx})"`}
+              class="w-full p-4 rounded-xl text-left font-en text-sm sm:text-base transition flex items-center justify-between gap-3 ${cls}"
             >
-              <span class="font-bold mr-2.5">${String.fromCharCode(65 + idx)}.</span>
               <span>${escapeHtml(opt)}</span>
+              ${hasAnswered && idx === q.correctIndex ? '<span class="text-emerald-300 font-bold text-xs">✓ الإجابة الصحيحة</span>' : ''}
+              ${hasAnswered && idx === chosenIdx && idx !== q.correctIndex ? '<span class="text-rose-300 font-bold text-xs">✕ اختيارك</span>' : ''}
             </button>
           `;
         }).join('')}
       </div>
 
       ${hasAnswered ? `
-        <div class="rounded-xl p-4 text-sm leading-relaxed ${isCorrect ? 'border border-emerald-400/35 bg-emerald-500/10 text-emerald-200' : 'border border-amber-400/35 bg-amber-500/10 text-amber-200'}">
-          <div class="font-bold mb-1">
-            ${isCorrect
-              ? (runnerSession.mode === 'mistake_drill' ? 'إجابة صحيحة — تمت إزالة السؤال من بنك الأخطاء' : 'إجابة صحيحة')
-              : 'إجابة غير صحيحة — تم حفظ السؤال في بنك الأخطاء للقسم'}
+        <div class="rounded-xl p-4 space-y-1.5 border ${isCorrect ? 'border-emerald-400/35 bg-emerald-500/10' : 'border-amber-400/35 bg-amber-500/10'}">
+          <div class="text-xs font-bold ${isCorrect ? 'text-emerald-300' : 'text-amber-300'}">
+            ${isCorrect ? 'إجابة صحيحة — تمت إزالة السؤال من الأخطاء إن كان مسجلاً' : 'إجابة غير صحيحة — تم حفظ السؤال تلقائياً في بنك الأخطاء'}
           </div>
-          <div>${escapeHtml(q.explanation)}</div>
+          <p class="text-sm leading-relaxed" style="color: var(--text-secondary);">${escapeHtml(q.explanation)}</p>
         </div>
       ` : ''}
     `;
@@ -3276,54 +5632,48 @@ function renderRunner() {
   const prevBtn = document.getElementById('runnerPrevBtn');
   const nextBtn = document.getElementById('runnerNextBtn');
   if (prevBtn) prevBtn.disabled = runnerSession.currentIndex === 0;
+
   if (nextBtn) {
-    nextBtn.textContent =
-      runnerSession.currentIndex + 1 < runnerSession.questions.length ? 'السؤال التالي' : 'إنهاء الاختبار';
+    const isLast = runnerSession.currentIndex === runnerSession.questions.length - 1;
+    nextBtn.textContent = isLast ? 'إنهاء وعرض التقرير' : 'السؤال التالي ←';
+    nextBtn.disabled = !hasAnswered;
   }
 
-  const markBtn = document.getElementById('runnerMarkLessonBtn');
-  if (markBtn) {
-    if (runnerSession.mode === 'lesson' && runnerSession.lessonId) {
-      markBtn.classList.remove('hidden');
-      const alreadyDone = state.completedLessons.includes(runnerSession.lessonId);
-      markBtn.textContent = alreadyDone ? 'الدرس مكتمل ✓' : 'تحديد كمكتمل';
-    } else {
-      markBtn.classList.add('hidden');
-    }
-  }
+  applySectionFade();
 }
 
-function runnerPickOption(chosenIdx) {
+function answerRunnerQuestion(optionIndex) {
   if (!runnerSession) return;
   const q = runnerSession.questions[runnerSession.currentIndex];
-  runnerSession.answers[q.id] = chosenIdx;
-  const isCorrect = chosenIdx === q.correctIndex;
-  const sec = runnerSession.section;
+  if (!q) return;
 
-  if (isCorrect) {
-    if (runnerSession.mode === 'mistake_drill') {
-      state.mistakes[sec] = state.mistakes[sec].filter(m => m.id !== q.id);
-    }
-    if (runnerSession.mode === 'lesson' && runnerSession.lessonId && !state.completedQuizzes.includes(runnerSession.lessonId)) {
-      state.completedQuizzes.push(runnerSession.lessonId);
-    }
+  runnerSession.answers[q.id] = optionIndex;
+  const isCorrect = optionIndex === q.correctIndex;
+  const targetBucket = q.section || runnerSession.section;
+
+  if (!isCorrect) {
+    recordMistakeItem(targetBucket, q, optionIndex);
   } else {
-    addMistakeToSection(sec, q, runnerSession.title);
+    removeMistakeItem(targetBucket, q.id);
   }
 
-  saveState();
+  if (runnerSession.mode === 'lesson' && runnerSession.lessonId) {
+    const allAnswered = runnerSession.questions.every(item => typeof runnerSession.answers[item.id] === 'number');
+    if (allAnswered && !state.completedQuizzes.includes(runnerSession.lessonId)) {
+      state.completedQuizzes.push(runnerSession.lessonId);
+      if (!state.completedLessons.includes(runnerSession.lessonId)) {
+        state.completedLessons.push(runnerSession.lessonId);
+      }
+      saveState();
+    }
+  }
+
   renderRunner();
 }
 
-function runnerPrevQuestion() {
-  if (!runnerSession || runnerSession.currentIndex === 0) return;
-  runnerSession.currentIndex -= 1;
-  renderRunner();
-}
-
-function runnerNextQuestion() {
+function nextRunnerStep() {
   if (!runnerSession) return;
-  if (runnerSession.currentIndex + 1 < runnerSession.questions.length) {
+  if (runnerSession.currentIndex < runnerSession.questions.length - 1) {
     runnerSession.currentIndex += 1;
     renderRunner();
   } else {
@@ -3331,36 +5681,47 @@ function runnerNextQuestion() {
   }
 }
 
-function runnerToggleCurrentLessonComplete() {
-  if (!runnerSession || !runnerSession.lessonId) return;
-  toggleLessonComplete(runnerSession.lessonId);
-  renderRunner();
-}
-
-/* =====================================================================
-   بنك الأخطاء
-===================================================================== */
-function addMistakeToSection(section, questionObj, sourceTitle) {
-  const bucket = state.mistakes[section] || [];
-  if (!bucket.some(item => item.id === questionObj.id)) {
-    bucket.unshift({
-      id: questionObj.id,
-      section,
-      source: sourceTitle || section,
-      prompt: questionObj.prompt,
-      options: questionObj.options,
-      correctIndex: questionObj.correctIndex,
-      explanation: questionObj.explanation
-    });
-    state.mistakes[section] = bucket;
+function prevRunnerStep() {
+  if (!runnerSession) return;
+  if (runnerSession.currentIndex > 0) {
+    runnerSession.currentIndex -= 1;
+    renderRunner();
   }
 }
 
-function deleteMistakeItem(section, mistakeId) {
-  state.mistakes[section] = (state.mistakes[section] || []).filter(m => m.id !== mistakeId);
+/* =====================================================================
+   بنك الأخطاء التلقائي
+===================================================================== */
+function recordMistakeItem(section, questionObj, userChosenIndex) {
+  if (!state.mistakes[section]) state.mistakes[section] = [];
+  const list = state.mistakes[section];
+  const existingIdx = list.findIndex(m => m.id === questionObj.id);
+  const entry = {
+    id: questionObj.id,
+    section,
+    source: questionObj.source || '',
+    prompt: questionObj.prompt,
+    options: questionObj.options,
+    correctIndex: questionObj.correctIndex,
+    lastWrongIndex: userChosenIndex,
+    explanation: questionObj.explanation,
+    wrongCount: existingIdx === -1 ? 1 : (list[existingIdx].wrongCount || 1) + 1
+  };
+  if (existingIdx === -1) {
+    list.unshift(entry);
+  } else {
+    list[existingIdx] = entry;
+  }
   saveState();
-  renderMistakesSection();
-  showToast('تمت إزالة السؤال من القسم.');
+}
+
+function removeMistakeItem(section, questionId) {
+  if (!state.mistakes[section]) return;
+  const before = state.mistakes[section].length;
+  state.mistakes[section] = state.mistakes[section].filter(m => m.id !== questionId);
+  if (state.mistakes[section].length !== before) {
+    saveState();
+  }
 }
 
 function switchMistakeTab(tab) {
@@ -3368,59 +5729,75 @@ function switchMistakeTab(tab) {
   renderMistakesSection();
 }
 
+function deleteMistake(section, questionId) {
+  removeMistakeItem(section, questionId);
+  renderMistakesSection();
+  showToast('تم حذف السؤال من بنك الأخطاء.');
+}
+
+function clearMistakeSection(section) {
+  state.mistakes[section] = [];
+  saveState();
+  renderMistakesSection();
+  showToast('تم تفريغ أخطاء هذا القسم.');
+}
+
 function renderMistakesSection() {
-  const gCount = state.mistakes.grammar.length;
-  const rCount = state.mistakes.reading.length;
-  const lCount = state.mistakes.listening.length;
-  const total = gCount + rCount + lCount;
-
-  const totalEl = document.getElementById('sidebarMistakesTotal');
-  const gEl = document.getElementById('count-mistake-grammar');
-  const rEl = document.getElementById('count-mistake-reading');
-  const lEl = document.getElementById('count-mistake-listening');
-  if (totalEl) totalEl.textContent = total;
-  if (gEl) gEl.textContent = gCount;
-  if (rEl) rEl.textContent = rCount;
-  if (lEl) lEl.textContent = lCount;
-
   document.querySelectorAll('.mistake-tab-btn').forEach(btn => {
-    const active = btn.dataset.mistakeTab === activeMistakeTab;
-    btn.className = `mistake-tab-btn py-2.5 px-3.5 rounded-xl text-xs sm:text-sm font-semibold cursor-pointer transition flex items-center justify-center gap-2 ${active ? 'accent-btn' : 'subtle-box'}`;
+    const tab = btn.dataset.mistakeTab;
+    const count = (state.mistakes[tab] || []).length;
+    const names = { grammar: 'القرامر', reading: 'الريدنق', listening: 'الاستماع' };
+    btn.textContent = `${names[tab]} (${count})`;
+    btn.className = `mistake-tab-btn py-2.5 px-3 rounded-xl text-xs sm:text-sm font-semibold cursor-pointer transition text-center ${tab === activeMistakeTab ? 'accent-btn' : 'subtle-box'}`;
   });
 
-  const currentItems = state.mistakes[activeMistakeTab] || [];
-  const container = document.getElementById('mistakeSectionItems');
+  const list = state.mistakes[activeMistakeTab] || [];
+  const container = document.getElementById('mistakesList');
   if (!container) return;
 
-  if (!currentItems.length) {
-    const sectionArabic = { grammar: 'القرامر', reading: 'الريدنق', listening: 'الاستماع' }[activeMistakeTab];
+  if (!list.length) {
     container.innerHTML = `
       <div class="surface-card rounded-2xl p-8 text-center space-y-1.5">
-        <div class="text-base font-bold">لا توجد أخطاء مسجلة في قسم ${sectionArabic}</div>
-        <p class="text-xs" style="color: var(--text-muted);">أي سؤال تخطئ فيه في اختبارات ${sectionArabic} سيُحفظ هنا لوحده.</p>
+        <div class="text-base font-bold">لا توجد أخطاء مسجلة في هذا القسم</div>
+        <p class="text-xs" style="color: var(--text-muted);">أي سؤال تخطئ فيه أثناء الاختبارات سيُضاف هنا تلقائياً لتراجعه وتتدرب عليه.</p>
       </div>
     `;
     applySectionFade();
     return;
   }
 
-  container.innerHTML = currentItems.map(item => `
+  container.innerHTML = list.map(item => `
     <div class="surface-card rounded-2xl p-5 space-y-3">
-      <div class="flex items-center justify-between gap-2">
-        <span class="text-xs" style="color: var(--text-muted);">${escapeHtml(item.source)}</span>
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div class="flex flex-wrap items-center gap-2">
+          <span class="accent-badge text-xs font-semibold px-2.5 py-0.5 rounded-full">${escapeHtml(item.source || 'اختبار')}</span>
+          <span class="text-xs text-rose-400 font-semibold">تكرر الخطأ: ${item.wrongCount || 1}</span>
+        </div>
         <button
           type="button"
-          onclick="deleteMistakeItem('${activeMistakeTab}', '${item.id}')"
-          class="elevated-box px-3 py-1 rounded-lg text-xs font-medium cursor-pointer hover:opacity-85"
+          onclick="deleteMistake('${activeMistakeTab}', '${item.id}')"
+          class="text-xs text-rose-400 hover:underline cursor-pointer"
         >
-          إزالة
+          حذف من البنك
         </button>
       </div>
+
       <p class="font-en text-sm sm:text-base font-semibold">${escapeHtml(item.prompt)}</p>
-      <div class="font-en text-xs p-3 rounded-xl subtle-box">
-        <strong>Correct:</strong> ${escapeHtml(item.options[item.correctIndex])}
+
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 font-en text-xs">
+        ${(item.options || []).map((opt, idx) => {
+          const isRight = idx === item.correctIndex;
+          const isUserWrong = idx === item.lastWrongIndex && idx !== item.correctIndex;
+          let style = 'subtle-box';
+          if (isRight) style = 'border border-emerald-400/45 bg-emerald-500/15 text-emerald-200 font-semibold';
+          else if (isUserWrong) style = 'border border-rose-500/45 bg-rose-500/15 text-rose-200';
+          return `<div class="p-2.5 rounded-lg ${style}">${escapeHtml(opt)} ${isRight ? '✓' : isUserWrong ? '✕' : ''}</div>`;
+        }).join('')}
       </div>
-      <p class="text-xs sm:text-sm leading-relaxed" style="color: var(--text-secondary);">${escapeHtml(item.explanation)}</p>
+
+      <p class="text-xs leading-relaxed subtle-box p-3 rounded-lg" style="color: var(--text-secondary);">
+        ${escapeHtml(item.explanation)}
+      </p>
     </div>
   `).join('');
 
@@ -3428,352 +5805,420 @@ function renderMistakesSection() {
 }
 
 /* =====================================================================
-   الإعدادات
+   الإعدادات والمظهر والبيانات + التحقق عند إعادة الضبط
 ===================================================================== */
-function renderColorPresets() {
-  const container = document.getElementById('colorPresets');
-  if (!container) return;
-  const presets = typeof COLOR_PRESETS !== 'undefined' && Array.isArray(COLOR_PRESETS) ? COLOR_PRESETS : [];
-  container.innerHTML = presets.map(p => {
-    const colorVal = p.hex || p.accent;
-    return `
-      <button
-        type="button"
-        onclick="setAccentColor('${colorVal}')"
-        class="flex items-center gap-2 px-3 py-1.5 rounded-xl text-xs font-medium subtle-box cursor-pointer"
-      >
-        <span class="w-3 h-3 rounded-full" style="background-color: ${colorVal};"></span>
-        <span>${p.name}</span>
-      </button>
-    `;
-  }).join('');
-}
-
-function stylePlanSelectAndOptions(selectEl, dark) {
-  if (!selectEl) return;
-  const selectBg = dark ? '#0f172a' : '#f8fafc';
-  const selectColor = dark ? '#e2e8f0' : '#0f172a';
-  const selectBorder = dark ? 'rgba(148, 163, 184, 0.22)' : 'rgba(15, 23, 42, 0.16)';
-
-  selectEl.style.backgroundColor = selectBg;
-  selectEl.style.backgroundImage = 'none';
-  selectEl.style.color = selectColor;
-  selectEl.style.borderColor = selectBorder;
-
-  Array.from(selectEl.options).forEach(opt => {
-    opt.style.backgroundColor = selectBg;
-    opt.style.color = selectColor;
-  });
-}
-
 function renderSettingsUI() {
+  const darkActive = isDarkThemeActive();
+  const darkBtn = document.getElementById('themeDarkBtn');
+  const lightBtn = document.getElementById('themeLightBtn');
+  if (darkBtn) darkBtn.className = `flex-1 py-2.5 px-4 rounded-xl text-xs sm:text-sm font-semibold cursor-pointer transition ${darkActive ? 'accent-btn' : 'subtle-box'}`;
+  if (lightBtn) lightBtn.className = `flex-1 py-2.5 px-4 rounded-xl text-xs sm:text-sm font-semibold cursor-pointer transition ${!darkActive ? 'accent-btn' : 'subtle-box'}`;
+
+  const colorPicker = document.getElementById('accentColorPicker');
+  const hexInput = document.getElementById('accentHexInput');
+  const activeHex = state.appearance.accent || DEFAULT_ACCENT_COLOR;
+  if (colorPicker && document.activeElement !== colorPicker) colorPicker.value = activeHex;
+  if (hexInput && document.activeElement !== hexInput) hexInput.value = activeHex.toUpperCase();
+
+  document.querySelectorAll('.accent-swatch-btn').forEach(btn => {
+    const c = (btn.dataset.color || '').toLowerCase();
+    const isSelected = c === activeHex.toLowerCase();
+    btn.style.outline = isSelected ? '2px solid var(--accent-text)' : 'none';
+    btn.style.outlineOffset = isSelected ? '2px' : '0';
+  });
+
+  const sDate = document.getElementById('settingsDateInput');
+  if (sDate && document.activeElement !== sDate) sDate.value = state.profile.examDate || '';
+
+  const sPlan = document.getElementById('settingsPlanSelect');
+  if (sPlan && document.activeElement !== sPlan) sPlan.value = state.profile.plan || 'month';
+
+  ensureChangePasswordUi();
   hideManualSyncButtons();
+}
 
-  const darkBtn = document.getElementById('modeDarkBtn');
-  const lightBtn = document.getElementById('modeLightBtn');
-  const dark = isDarkThemeActive();
-
-  if (darkBtn && lightBtn) {
-    const isDarkSelected = state.appearance.mode === 'dark';
-    const isLightSelected = state.appearance.mode === 'light';
-
-    darkBtn.className = `py-3 px-4 rounded-xl text-sm font-semibold cursor-pointer transition ${isDarkSelected ? 'accent-btn' : 'subtle-box'}`;
-    lightBtn.className = `py-3 px-4 rounded-xl text-sm font-semibold cursor-pointer transition ${isLightSelected ? 'accent-btn' : 'subtle-box'}`;
-
-    const activeTextColor = getComputedStyle(document.documentElement).getPropertyValue('--on-accent').trim() || '#f1f5f9';
-    const inactiveBg = dark ? '#111827' : '#f1f5f9';
-    const inactiveColor = dark ? '#e2e8f0' : '#0f172a';
-    const inactiveBorder = dark ? 'rgba(148, 163, 184, 0.22)' : 'rgba(15, 23, 42, 0.14)';
-
-    if (isDarkSelected) {
-      darkBtn.style.background = 'var(--accent)';
-      darkBtn.style.color = activeTextColor;
-      darkBtn.style.borderColor = 'transparent';
-    } else {
-      darkBtn.style.background = inactiveBg;
-      darkBtn.style.color = inactiveColor;
-      darkBtn.style.borderColor = inactiveBorder;
-    }
-
-    if (isLightSelected) {
-      lightBtn.style.background = 'var(--accent)';
-      lightBtn.style.color = activeTextColor;
-      lightBtn.style.borderColor = 'transparent';
-    } else {
-      lightBtn.style.background = inactiveBg;
-      lightBtn.style.color = inactiveColor;
-      lightBtn.style.borderColor = inactiveBorder;
-    }
-  }
-
-  const picker = document.getElementById('customColorPicker');
-  const hexLabel = document.getElementById('currentHexLabel');
-  if (picker && picker.value.toLowerCase() !== state.appearance.accent.toLowerCase()) {
-    picker.value = state.appearance.accent;
-  }
-  if (hexLabel) hexLabel.textContent = state.appearance.accent;
-
-  const sName = document.getElementById('settingsNameInput');
+function saveSettingsChanges() {
   const sDate = document.getElementById('settingsDateInput');
   const sPlan = document.getElementById('settingsPlanSelect');
-  if (sName && document.activeElement !== sName) sName.value = state.profile.name || '';
-  if (sDate && document.activeElement !== sDate) sDate.value = state.profile.examDate || '';
-  if (sPlan) {
-    if (!sPlan.querySelector('option[value="quick"]')) {
-      const opt = document.createElement('option');
-      opt.value = 'quick';
-      opt.textContent = 'التأسيس المستعجل';
-      sPlan.appendChild(opt);
-    }
-    if (document.activeElement !== sPlan) {
-      sPlan.value = state.profile.plan || 'month';
-    }
-    stylePlanSelectAndOptions(sPlan, dark);
+  const nextDate = (sDate?.value || '').trim();
+  const nextPlan = sPlan?.value || state.profile.plan || 'month';
+
+  if (nextDate) {
+    state.profile.examDate = nextDate;
+    syncAllExamDateInputs(nextDate);
+    refreshExamCountdownAndWidgets(nextDate);
+  }
+  if (nextPlan) {
+    state.profile.plan = nextPlan;
+    applyPlanToUnitsAndSections(nextPlan);
   }
 
-  const codeDisplay = document.getElementById('resetVerificationCodeDisplay');
-  if (codeDisplay) codeDisplay.textContent = currentResetCode;
-
-  syncUnfinishedQuizModalTheme();
-}
-
-function generateTransferCode() {
-  try {
-    const payload = JSON.stringify({ v: 2, state });
-    const bytes = new TextEncoder().encode(payload);
-    let bin = '';
-    bytes.forEach(b => { bin += String.fromCharCode(b); });
-    const encoded = 'STEP2:' + btoa(bin);
-    const box = document.getElementById('exportTransferCodeBox');
-    if (box) box.value = encoded;
-    showToast('تم توليد كود التقدم.');
-  } catch (e) {
-    showToast('تعذر توليد كود التقدم.');
-  }
-}
-
-function copyTransferCode() {
-  const box = document.getElementById('exportTransferCodeBox');
-  if (!box || !box.value.trim()) {
-    generateTransferCode();
-  }
-  const target = document.getElementById('exportTransferCodeBox');
-  if (!target) return;
-  target.select();
-  document.execCommand('copy');
-  showToast('تم نسخ كود التقدم.');
-}
-
-function importProgressFromInput(inputId) {
-  const el = document.getElementById(inputId);
-  if (!el) return;
-  const raw = el.value.trim();
-  if (!raw) {
-    showToast('الصق كود التقدم أولاً.');
-    return;
-  }
-
-  try {
-    const clean = raw.startsWith('STEP2:') ? raw.slice(6) : raw;
-    const bin = atob(clean);
-    const bytes = new Uint8Array(bin.length);
-    for (let i = 0; i < bin.length; i++) {
-      bytes[i] = bin.charCodeAt(i);
-    }
-    const decoded = JSON.parse(new TextDecoder().decode(bytes));
-    if (!decoded || !decoded.state || !decoded.state.profile) {
-      throw new Error('Invalid payload');
-    }
-
-    forceAuthGateScreen = false;
-    state = sanitizeStateObject(decoded.state);
-    state.onboarded = true;
-
-    saveState();
-    applyAppearance();
-    syncScreens();
-    navigateTo('dashboard');
-    showToast('تم استيراد التقدم وحفظه على حسابك.');
-  } catch (e) {
-    showToast('كود التقدم غير صالح أو تالف.');
-  }
-}
-
-function confirmResetWithCode() {
-  const inputEl = document.getElementById('resetVerificationInput');
-  const errEl = document.getElementById('resetErrorMsg');
-  if (!inputEl || !errEl) return;
-  const typed = (inputEl.value || '').trim().toUpperCase();
-
-  if (typed !== currentResetCode) {
-    errEl.textContent = 'الرمز غير مطابق للرمز الظاهر أعلاه. لم يتم مسح البيانات.';
-    errEl.classList.remove('hidden');
-    return;
-  }
-
-  errEl.classList.add('hidden');
-  inputEl.value = '';
-  forceAuthGateScreen = true;
-  state = getDefaultState();
-  currentResetCode = generateVerificationCode();
   saveState();
-  applyAppearance();
-  syncScreens();
-  showToast('تم مسح البيانات وإعادة الضبط.');
+  renderAll();
+  showToast('تم حفظ الإعدادات وتحديث تاريخ الاختبار والخطط.');
+}
+
+function openResetModal() {
+  currentResetCode = generateVerificationCode();
+  const codeDisplay = document.getElementById('resetExpectedCode');
+  const input = document.getElementById('resetConfirmInput');
+  if (codeDisplay) codeDisplay.textContent = currentResetCode;
+  if (input) input.value = '';
+  const modal = document.getElementById('resetConfirmModal');
+  if (modal) modal.classList.remove('hidden');
+}
+
+function closeResetModal() {
+  const modal = document.getElementById('resetConfirmModal');
+  if (modal) modal.classList.add('hidden');
+}
+
+async function confirmFactoryReset() {
+  const input = document.getElementById('resetConfirmInput');
+  const typed = (input?.value || '').trim().toUpperCase();
+  if (typed !== currentResetCode) {
+    showToast('رمز التحقق غير مطابق؛ اكتب الرمز الظاهر تماماً.');
+    return;
+  }
+
+  const fresh = getDefaultState();
+  fresh.onboarded = true;
+  fresh.profile.name = state.profile.name || 'بطل ستيب';
+  fresh.profile.examDate = state.profile.examDate;
+  fresh.profile.plan = state.profile.plan;
+  fresh.appearance = { ...state.appearance };
+  state = fresh;
+  selectedCustomPlanDay = 1;
+  generatedPlanShareCode = '';
+
+  saveState();
+  if (currentUser && sbClient) {
+    try {
+      await saveProgressToCloud(state);
+    } catch {}
+  }
+
+  closeResetModal();
+  renderAll();
+  showToast('تمت إعادة ضبط التقدم والأخطاء بنجاح.');
+}
+
+function renderAll() {
+  ensureExtraViewsExist();
+  ensureExtraNavButtonsExist();
+  bindTopTitleToDashboard();
+  mountCleanFooterInsideContentArea();
+  renderDashboard();
+  renderPlanSection();
+  renderPlansSection();
+  renderMistakesSection();
+  renderMocksSection();
+  renderLinksSection();
+  renderProfileSection();
+  renderSettingsUI();
+  if (activeNav === 'hassani' && typeof window.renderHassaniModelsSection === 'function') {
+    window.renderHassaniModelsSection(false);
+  }
+  syncAllUserAvatarsEverywhere();
+  applySectionFade();
 }
 
 /* =====================================================================
-   أدوات مساعدة وتهيئة التطبيق
+   أزرار الوصول السريع في الصفحة الرئيسية (صف واحد ثابت بدون التفاف)
 ===================================================================== */
+function arrangeDashboardQuickActionButtons() {
+  const dash = document.getElementById('view-dashboard');
+  if (!dash) return;
+
+  const isClickableAction = (el) => {
+    if (!el || !el.closest) return false;
+    if (el.closest('aside, nav, header, footer, #hatemBottomFooter, #todayTasksList')) return false;
+    if (el.matches('button, a[href], [role="button"]')) return true;
+    const cls = el.className || '';
+    return typeof cls === 'string' && cls.includes('cursor-pointer');
+  };
+
+  const getActionText = (el) => (el.textContent || '').replace(/\s+/g, ' ').trim();
+
+  const matchesAny = (txt, patterns) => patterns.some(p => txt.includes(p));
+
+  const quickActionPatterns = [
+    ['بدء', 'مذاكرة', 'المتابعة', 'استئناف', 'الخطة', 'الوحدات'],
+    ['نماذج', 'الحساني', 'التجميعات'],
+    ['اختبار', 'محاك', 'تدريب', 'الأخطاء']
+  ];
+
+  const allCandidates = Array.from(dash.querySelectorAll('*')).filter(isClickableAction);
+  const matchedButtons = [];
+  const usedEls = new Set();
+
+  quickActionPatterns.forEach(group => {
+    const found = allCandidates.find(el => {
+      if (usedEls.has(el)) return false;
+      const t = getActionText(el);
+      if (!t || t.length > 48) return false;
+      return matchesAny(t, group);
+    });
+    if (found) {
+      usedEls.add(found);
+      matchedButtons.push(found);
+    }
+  });
+
+  if (matchedButtons.length < 2) return;
+
+  const parents = matchedButtons.map(b => b.parentElement);
+  const commonParent = parents.every(p => p && p === parents[0])
+    ? parents[0]
+    : matchedButtons[0].parentElement;
+
+  if (!commonParent) return;
+
+  let rowContainer = dash.querySelector('#dashboardQuickActionsRow');
+  if (!rowContainer) {
+    rowContainer = document.createElement('div');
+    rowContainer.id = 'dashboardQuickActionsRow';
+    commonParent.insertBefore(rowContainer, matchedButtons[0]);
+  }
+
+  rowContainer.style.setProperty('display', 'grid', 'important');
+  rowContainer.style.setProperty('grid-template-columns', `repeat(${matchedButtons.length}, minmax(0, 1fr))`, 'important');
+  rowContainer.style.setProperty('gap', '10px', 'important');
+  rowContainer.style.setProperty('width', '100%', 'important');
+  rowContainer.style.setProperty('align-items', 'stretch', 'important');
+
+  matchedButtons.forEach((btn, idx) => {
+    rowContainer.appendChild(btn);
+
+    btn.classList.remove('w-full', 'flex-1', 'self-start', 'self-end');
+    btn.style.setProperty('width', '100%', 'important');
+    btn.style.setProperty('min-width', '0', 'important');
+    btn.style.setProperty('max-width', '100%', 'important');
+    btn.style.setProperty('margin', '0', 'important');
+    btn.style.setProperty('display', 'inline-flex', 'important');
+    btn.style.setProperty('align-items', 'center', 'important');
+    btn.style.setProperty('justify-content', 'center', 'important');
+    btn.style.setProperty('white-space', 'nowrap', 'important');
+    btn.style.setProperty('overflow', 'hidden', 'important');
+    btn.style.setProperty('text-overflow', 'ellipsis', 'important');
+    btn.style.setProperty('font-size', 'clamp(11px, 3vw, 14px)', 'important');
+    btn.style.setProperty('padding-inline', 'clamp(8px, 2.5vw, 16px)', 'important');
+
+    if (idx === 0) {
+      btn.classList.remove('subtle-box', 'elevated-box');
+      btn.classList.add('accent-btn');
+    } else {
+      btn.classList.remove('accent-btn');
+      btn.classList.add('subtle-box');
+    }
+  });
+}
+
+/* =====================================================================
+   تهيئة التطبيق وربط الأحداث
+===================================================================== */
+function bindEvents() {
+  ensureExtraViewsExist();
+  ensureExtraNavButtonsExist();
+  bindTopTitleToDashboard();
+  mountCleanFooterInsideContentArea();
+  mountButtonsUnderAvatar();
+  ensureUnfinishedQuizModal();
+  ensureQuizReportModal();
+
+  const onboardingForm = document.getElementById('onboardingForm');
+  if (onboardingForm) {
+    onboardingForm.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const nameInput = document.getElementById('userNameInput');
+      const dateInput = document.getElementById('examDateInput');
+      const nameVal = (nameInput ? nameInput.value : '').trim();
+      const dateVal = (dateInput ? dateInput.value : '').trim();
+
+      if (!nameVal) {
+        showToast('اكتب اسمك أولاً.');
+        nameInput?.focus();
+        return;
+      }
+      if (!dateVal) {
+        showToast('اختر تاريخ اختبار ستيب أولاً.');
+        dateInput?.focus();
+        return;
+      }
+
+      forceAuthGateScreen = false;
+      state.profile.name = nameVal;
+      state.profile.examDate = dateVal;
+      state.onboarded = true;
+      applyPlanToUnitsAndSections(state.profile.plan || 'month');
+      saveState();
+      syncScreens();
+      showToast(`أهلاً بك يا ${nameVal}!`);
+    });
+  }
+
+  document.querySelectorAll('.ob-plan-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const plan = btn.dataset.plan;
+      state.profile.plan = plan;
+      applyPlanToUnitsAndSections(plan);
+      document.querySelectorAll('.ob-plan-btn').forEach(b => {
+        const sel = b.dataset.plan === plan;
+        b.className = `ob-plan-btn p-3.5 rounded-xl text-right cursor-pointer transition ${sel ? 'accent-btn' : 'subtle-box'}`;
+      });
+      applySectionFade();
+    });
+  });
+
+  const pName = document.getElementById('profileNameInput');
+  const pDate = document.getElementById('profileExamDateInput');
+  const pPlan = document.getElementById('profilePlanSelect');
+  const saveProfileBtn = document.getElementById('saveProfileBtn');
+
+  if (pDate) {
+    pDate.addEventListener('change', (e) => {
+      const val = (e.target.value || '').trim();
+      if (!val) return;
+      applyExamDateChange(val, { rerenderAll: false });
+      showToast('تم تحديث تاريخ الاختبار والعد التنازلي فوراً.');
+    });
+  }
+
+  if (saveProfileBtn) {
+    saveProfileBtn.addEventListener('click', () => {
+      const n = (pName ? pName.value : '').trim();
+      const d = (pDate ? pDate.value : '').trim();
+      const pl = pPlan ? pPlan.value : state.profile.plan;
+      if (!n) {
+        showToast('الاسم لا يمكن أن يكون فارغاً.');
+        return;
+      }
+      if (!d) {
+        showToast('اختر تاريخ الاختبار.');
+        return;
+      }
+      state.profile.name = n;
+      state.profile.examDate = d;
+      state.profile.plan = pl;
+      applyPlanToUnitsAndSections(pl);
+      saveState();
+      syncAllExamDateInputs(d);
+      refreshExamCountdownAndWidgets(d);
+      renderAll();
+      showToast('تم حفظ بياناتك وتحديث الخطة والعد التنازلي.');
+    });
+  }
+
+  document.querySelectorAll('.plan-tab-btn').forEach(btn => {
+    btn.addEventListener('click', () => switchPlanSection(btn.dataset.sectionTab));
+  });
+
+  document.querySelectorAll('.mistake-tab-btn').forEach(btn => {
+    btn.addEventListener('click', () => switchMistakeTab(btn.dataset.mistakeTab));
+  });
+
+  const clearSecBtn = document.getElementById('clearMistakeSectionBtn');
+  if (clearSecBtn) {
+    clearSecBtn.addEventListener('click', () => clearMistakeSection(activeMistakeTab));
+  }
+
+  const drillBtn = document.getElementById('startMistakeDrillBtn');
+  if (drillBtn) {
+    drillBtn.addEventListener('click', launchMistakeSectionQuiz);
+  }
+
+  const themeDarkBtn = document.getElementById('themeDarkBtn');
+  const themeLightBtn = document.getElementById('themeLightBtn');
+  if (themeDarkBtn) themeDarkBtn.addEventListener('click', () => setThemeMode('dark'));
+  if (themeLightBtn) themeLightBtn.addEventListener('click', () => setThemeMode('light'));
+
+  document.querySelectorAll('.accent-swatch-btn').forEach(btn => {
+    btn.addEventListener('click', () => setAccentColor(btn.dataset.color));
+  });
+
+  const colorPicker = document.getElementById('accentColorPicker');
+  const hexInput = document.getElementById('accentHexInput');
+  if (colorPicker) {
+    colorPicker.addEventListener('input', (e) => setAccentColor(e.target.value));
+  }
+  if (hexInput) {
+    hexInput.addEventListener('input', (e) => {
+      let val = e.target.value.trim();
+      if (val && !val.startsWith('#')) val = '#' + val;
+      if (/^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(val)) {
+        setAccentColor(val);
+      }
+    });
+  }
+
+  const sDate = document.getElementById('settingsDateInput');
+  const sPlan = document.getElementById('settingsPlanSelect');
+  if (sDate) {
+    sDate.addEventListener('change', (e) => {
+      const val = (e.target.value || '').trim();
+      if (!val) return;
+      applyExamDateChange(val, { rerenderAll: false });
+      showToast('تم تحديث تاريخ الاختبار والعد التنازلي فوراً.');
+    });
+  }
+  if (sPlan) {
+    sPlan.addEventListener('change', (e) => {
+      const val = e.target.value;
+      if (!val) return;
+      state.profile.plan = val;
+      applyPlanToUnitsAndSections(val);
+      saveState();
+      renderAll();
+      showToast(`تم تغيير الخطة إلى ${getPlanDisplayName(val)}.`);
+    });
+  }
+
+  const saveSettingsBtn = document.getElementById('saveSettingsBtn');
+  if (saveSettingsBtn) {
+    saveSettingsBtn.addEventListener('click', saveSettingsChanges);
+  }
+
+  const openResetBtn = document.getElementById('openResetModalBtn');
+  const cancelResetBtn = document.getElementById('cancelResetBtn');
+  const confirmResetBtn = document.getElementById('confirmResetBtn');
+  if (openResetBtn) openResetBtn.addEventListener('click', openResetModal);
+  if (cancelResetBtn) cancelResetBtn.addEventListener('click', closeResetModal);
+  if (confirmResetBtn) confirmResetBtn.addEventListener('click', confirmFactoryReset);
+
+  const runnerPrevBtn = document.getElementById('runnerPrevBtn');
+  const runnerNextBtn = document.getElementById('runnerNextBtn');
+  const runnerCloseBtn = document.getElementById('runnerCloseBtn');
+  if (runnerPrevBtn) runnerPrevBtn.addEventListener('click', prevRunnerStep);
+  if (runnerNextBtn) runnerNextBtn.addEventListener('click', nextRunnerStep);
+  if (runnerCloseBtn) runnerCloseBtn.addEventListener('click', closeQuizRunner);
+
+  const openMenuBtn = document.getElementById('openSidebarBtn');
+  const closeMenuBtn = document.getElementById('closeSidebarBtn');
+  const backdrop = document.getElementById('sidebarBackdrop');
+  if (openMenuBtn) openMenuBtn.addEventListener('click', openSidebar);
+  if (closeMenuBtn) closeMenuBtn.addEventListener('click', closeSidebar);
+  if (backdrop) backdrop.addEventListener('click', closeSidebar);
+}
+
 function escapeHtml(str) {
+  if (!str) return '';
   return String(str)
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
 }
 
-function renderAll() {
-  renderDashboard();
-  renderPlanSection();
-  renderMistakesSection();
-  renderMocksSection();
-  renderLinksSection();
-  if (typeof window.renderHassaniModelsSection === 'function') {
-    window.renderHassaniModelsSection();
+document.addEventListener('DOMContentLoaded', async () => {
+  if ('scrollRestoration' in history) {
+    history.scrollRestoration = 'manual';
   }
-  renderProfileSection();
-  syncAllUserAvatarsEverywhere();
-  mountCleanFooterInsideContentArea();
-  bindTopTitleToDashboard();
-  renderSettingsUI();
-  orderSidebarCleanly();
-  hideManualSyncButtons();
-  applySectionFade();
-}
-
-function handleOnboardingSubmit(e) {
-  if (e) e.preventDefault();
-  const nameEl = document.getElementById('userNameInput');
-  const dateEl = document.getElementById('examDateInput');
-  const planEl = document.getElementById('onboardingPlanInput');
-
-  const name = nameEl ? nameEl.value.trim() : '';
-  const examDate = dateEl ? dateEl.value : '';
-  const plan = planEl ? (planEl.value || 'month') : 'month';
-
-  if (!name || !examDate) {
-    showToast('أدخل الاسم وتاريخ الاختبار للمتابعة.');
-    return;
-  }
-
-  forceAuthGateScreen = false;
-  state.profile.name = name;
-  state.profile.examDate = examDate;
-  state.profile.plan = plan;
-  state.onboarded = true;
-  applyPlanToUnitsAndSections(plan);
-  saveState();
-  syncScreens();
-  navigateTo('dashboard');
-  showToast(`مرحبا ${name}.`);
-}
-
-document.addEventListener('DOMContentLoaded', () => {
-  persistStateLocally(state);
-  ensureUnfinishedQuizModal();
-  ensureQuizReportModal();
-  ensureExtraNavButtonsExist();
-  ensureExtraViewsExist();
-  if (typeof window.renderHassaniModelsSection === 'function') {
-    window.renderHassaniModelsSection();
-  }
-  mountButtonsUnderAvatar();
-  bindTopTitleToDashboard();
-  renderColorPresets();
-  applyAppearance();
+  resetScrollToTop();
   applyPlanToUnitsAndSections(state.profile.plan || 'month');
-  syncScreens({ scrollTop: false });
-  initAuthAndCloudSync();
-  hideManualSyncButtons();
-
-  const onboardingForm = document.getElementById('onboardingForm');
-  if (onboardingForm) {
-    onboardingForm.addEventListener('submit', handleOnboardingSubmit);
-  }
-
-  const profilePageForm = document.getElementById('profilePageForm');
-  if (profilePageForm) {
-    profilePageForm.addEventListener('submit', (e) => {
-      e.preventDefault();
-      const name = document.getElementById('profileNameInput')?.value.trim() || '';
-      const examDate = document.getElementById('profileExamDateInput')?.value || '';
-      const plan = document.getElementById('profilePlanSelect')?.value || 'month';
-      if (!name || !examDate) return;
-
-      state.profile.name = name;
-      state.profile.examDate = examDate;
-      state.profile.plan = plan;
-      applyPlanToUnitsAndSections(plan);
-      saveState();
-      renderAll();
-      showToast('تم حفظ التعديلات على حسابك.');
-    });
-  }
-
-  const picker = document.getElementById('customColorPicker');
-  if (picker) {
-    picker.addEventListener('input', (e) => {
-      setAccentColor(e.target.value);
-    });
-    picker.addEventListener('change', (e) => {
-      setAccentColor(e.target.value);
-    });
-  }
-
-  const settingsForm = document.getElementById('settingsProfileForm');
-  if (settingsForm) {
-    settingsForm.addEventListener('submit', (e) => {
-      e.preventDefault();
-      const name = document.getElementById('settingsNameInput')?.value.trim() || '';
-      const examDate = document.getElementById('settingsDateInput')?.value || '';
-      const plan = document.getElementById('settingsPlanSelect')?.value || 'month';
-      if (!name || !examDate) return;
-
-      state.profile.name = name;
-      state.profile.examDate = examDate;
-      state.profile.plan = plan;
-      applyPlanToUnitsAndSections(plan);
-      saveState();
-      renderAll();
-      showToast('تم حفظ البيانات وتحديث الخطة على حسابك.');
-    });
-  }
-
-  const settingsPlanSelect = document.getElementById('settingsPlanSelect');
-  if (settingsPlanSelect) {
-    settingsPlanSelect.addEventListener('focus', () => {
-      stylePlanSelectAndOptions(settingsPlanSelect, isDarkThemeActive());
-    });
-    settingsPlanSelect.addEventListener('change', (e) => {
-      const plan = e.target.value;
-      state.profile.plan = plan;
-      stylePlanSelectAndOptions(settingsPlanSelect, isDarkThemeActive());
-      applyPlanToUnitsAndSections(plan);
-      saveState();
-      renderAll();
-      showToast(`تم تغيير الخطة إلى ${PLAN_LABELS[plan] || plan}.`);
-    });
-  }
-
-  document.querySelectorAll('.nav-btn').forEach(btn => {
-    btn.addEventListener('click', () => navigateTo(btn.dataset.nav));
-  });
-
-  const mobileMenuBtn = document.getElementById('mobileMenuBtn');
-  const closeSidebarBtn = document.getElementById('closeSidebarBtn');
-  const sidebarBackdrop = document.getElementById('sidebarBackdrop');
-  if (mobileMenuBtn) mobileMenuBtn.addEventListener('click', openSidebar);
-  if (closeSidebarBtn) closeSidebarBtn.addEventListener('click', closeSidebar);
-  if (sidebarBackdrop) sidebarBackdrop.addEventListener('click', closeSidebar);
+  applyAppearance();
+  bindEvents();
+  syncScreens();
+  await initAuthAndCloudSync();
+  resetScrollToTop();
 });
