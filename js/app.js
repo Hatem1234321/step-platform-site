@@ -134,6 +134,34 @@ function setAuthInlineError(msg) {
   }
 }
 
+function sanitizeCustomPlanObject(rawPlan, fallbackPlan) {
+  const base = fallbackPlan || {
+    active: false,
+    title: 'خطتي المخصصة',
+    days: 14,
+    curriculumPerDay: ['grammar', 'reading', 'listening'],
+    dailyTasks: {},
+    daySelections: {}
+  };
+  const parsed = rawPlan && typeof rawPlan === 'object' ? rawPlan : {};
+  const daysNum = Math.max(1, Math.min(90, parseInt(parsed.days, 10) || parseInt(base.days, 10) || 14));
+
+  return {
+    active: Boolean(parsed.active),
+    title: String(parsed.title || base.title || 'خطتي المخصصة').trim() || 'خطتي المخصصة',
+    days: daysNum,
+    curriculumPerDay: Array.isArray(parsed.curriculumPerDay) && parsed.curriculumPerDay.length
+      ? parsed.curriculumPerDay
+      : (Array.isArray(base.curriculumPerDay) && base.curriculumPerDay.length ? base.curriculumPerDay : ['grammar', 'reading', 'listening']),
+    dailyTasks: parsed.dailyTasks && typeof parsed.dailyTasks === 'object'
+      ? parsed.dailyTasks
+      : {},
+    daySelections: parsed.daySelections && typeof parsed.daySelections === 'object'
+      ? parsed.daySelections
+      : {}
+  };
+}
+
 function sanitizeStateObject(rawState) {
   const def = getDefaultState();
   const parsed = rawState && typeof rawState === 'object' ? rawState : {};
@@ -143,22 +171,15 @@ function sanitizeStateObject(rawState) {
   const isValidHex = /^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(rawAccent);
   mergedAppearance.accent = isValidHex ? rawAccent : DEFAULT_ACCENT_COLOR;
 
-  const rawCustomPlan = parsed.customPlan && typeof parsed.customPlan === 'object' ? parsed.customPlan : {};
-  const daysNum = Math.max(1, Math.min(90, parseInt(rawCustomPlan.days, 10) || 14));
-  const mergedCustomPlan = {
-    ...def.customPlan,
-    ...rawCustomPlan,
-    days: daysNum,
-    curriculumPerDay: Array.isArray(rawCustomPlan.curriculumPerDay) && rawCustomPlan.curriculumPerDay.length
-      ? rawCustomPlan.curriculumPerDay
-      : def.customPlan.curriculumPerDay,
-    dailyTasks: rawCustomPlan.dailyTasks && typeof rawCustomPlan.dailyTasks === 'object'
-      ? rawCustomPlan.dailyTasks
-      : {},
-    daySelections: rawCustomPlan.daySelections && typeof rawCustomPlan.daySelections === 'object'
-      ? rawCustomPlan.daySelections
-      : {}
-  };
+  const mergedCustomPlan = sanitizeCustomPlanObject(parsed.customPlan, def.customPlan);
+  const rawSavedPlans = Array.isArray(parsed.savedCustomPlans) ? parsed.savedCustomPlans : [];
+  const normalizedSavedPlans = rawSavedPlans
+    .filter(p => p && typeof p === 'object')
+    .map((p, idx) => ({
+      id: String(p.id || `archived-plan-${idx + 1}`),
+      savedAt: p.savedAt || '',
+      plan: sanitizeCustomPlanObject(p.plan || p, def.customPlan)
+    }));
 
   const mergedProfile = { ...def.profile, ...(parsed.profile || {}) };
   if (!mergedProfile.examDate) {
@@ -172,6 +193,7 @@ function sanitizeStateObject(rawState) {
     profile: mergedProfile,
     appearance: mergedAppearance,
     customPlan: mergedCustomPlan,
+    savedCustomPlans: normalizedSavedPlans,
     completedLessons: Array.isArray(parsed.completedLessons) ? parsed.completedLessons : [],
     completedQuizzes: Array.isArray(parsed.completedQuizzes) ? parsed.completedQuizzes : [],
     listenedLessons: Array.isArray(parsed.listenedLessons) ? parsed.listenedLessons : [],
@@ -704,6 +726,81 @@ function backToAuthGate() {
   setOnboardingStep('auth');
 }
 
+function selectOnboardingPlan(planKey) {
+  const validPlan = ['month', '15days', 'week', 'quick'].includes(planKey) ? planKey : 'month';
+  state.profile.plan = validPlan;
+  applyPlanToUnitsAndSections(validPlan);
+
+  const hiddenInp = document.getElementById('onboardingPlanInput');
+  if (hiddenInp) hiddenInp.value = validPlan;
+
+  document.querySelectorAll('.ob-plan-btn').forEach(btn => {
+    const isSel = btn.dataset.plan === validPlan;
+    btn.classList.toggle('selected-plan', isSel);
+    btn.classList.toggle('accent-btn', isSel);
+    btn.classList.toggle('subtle-box', !isSel);
+  });
+}
+
+function importProgressFromInput(inputId) {
+  const inp = document.getElementById(inputId);
+  const raw = (inp?.value || '').trim();
+  if (!raw) {
+    showToast('الصق كود التقدم أولاً.');
+    return;
+  }
+
+  try {
+    let parsed = null;
+    if (raw.startsWith('PLAN-')) {
+      const planData = parseShareablePlanCode(raw);
+      if (planData) {
+        if (planData.planKey && SAFE_PLAN_LABELS[planData.planKey]) {
+          state.profile.plan = planData.planKey;
+        }
+        state.customPlan = {
+          ...(state.customPlan || getDefaultState().customPlan),
+          active: planData.active,
+          title: planData.title,
+          days: planData.days,
+          curriculumPerDay: planData.curriculumPerDay,
+          dailyTasks: planData.dailyTasks,
+          daySelections: planData.daySelections
+        };
+        state.onboarded = true;
+        saveState();
+        syncScreens();
+        navigateTo('dashboard');
+        showToast('تم استيراد الخطة بنجاح.');
+        return;
+      }
+    }
+
+    const clean = raw.startsWith('STEP-') ? raw.slice(5) : raw;
+    const bin = atob(clean);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    parsed = JSON.parse(new TextDecoder().decode(bytes));
+
+    if (!parsed || typeof parsed !== 'object') {
+      showToast('كود التقدم غير صالح.');
+      return;
+    }
+
+    state = sanitizeStateObject(parsed);
+    state.onboarded = true;
+    forceAuthGateScreen = false;
+    guestEnteredSetup = true;
+    saveState();
+    applyAppearance();
+    syncScreens();
+    navigateTo('dashboard');
+    showToast('تم استيراد التقدم بنجاح.');
+  } catch {
+    showToast('تعذر قراءة الكود؛ تأكد من نسخه كاملاً.');
+  }
+}
+
 function updateAuthUI(user) {
   const statusEl = document.getElementById('auth-status');
   const topBadgeEl = document.getElementById('topbarAccountBadge');
@@ -777,7 +874,6 @@ async function initAuthAndCloudSync() {
     }
   });
 }
-// ===============================================================
 
 /* =====================================================================
    منطق المنصة والتخزين المحلي والاختبار المستقل وبنك الأخطاء
@@ -804,6 +900,7 @@ function getDefaultState() {
       dailyTasks: {},
       daySelections: {}
     },
+    savedCustomPlans: [],
     completedLessons: [],
     completedQuizzes: [],
     listenedLessons: [],
@@ -1185,6 +1282,18 @@ function injectThemeStyles() {
     }
     #mainApp, #onboardingScreen { position: relative; z-index: 1; background: transparent !important; max-width: 100%; overflow-x: hidden; }
 
+    header, #mobileHeader {
+      position: relative;
+      z-index: 40;
+    }
+
+    #openSidebarBtn, #mobileMenuBtn, [data-open-sidebar] {
+      position: relative;
+      z-index: 50;
+      pointer-events: auto !important;
+      touch-action: manipulation;
+    }
+
     input, select, textarea {
       box-sizing: border-box !important;
       max-width: 100% !important;
@@ -1211,6 +1320,21 @@ function injectThemeStyles() {
       background: var(--sidebar-bg) !important;
       border-color: var(--ui-border) !important;
       overflow-x: hidden !important;
+    }
+    @media (max-width: 1023px) {
+      #sidebar, aside {
+        position: fixed !important;
+        top: 0;
+        bottom: 0;
+        right: 0;
+        z-index: 9999 !important;
+        transition: transform 0.25s ease;
+      }
+      #sidebarBackdrop {
+        position: fixed !important;
+        inset: 0;
+        z-index: 9998 !important;
+      }
     }
     #sidebar nav {
       display: flex !important;
@@ -1268,6 +1392,14 @@ function injectThemeStyles() {
       background-color: var(--sec-hover) !important;
     }
 
+    #sidebar button:not(.nav-btn),
+    #closeSidebarBtn {
+      position: relative;
+      z-index: 10001 !important;
+      pointer-events: auto !important;
+      touch-action: manipulation;
+    }
+
     .nav-btn {
       background-color: transparent !important;
       color: var(--text-secondary) !important;
@@ -1287,6 +1419,24 @@ function injectThemeStyles() {
     }
     #logout-btn:hover {
       background-color: #b91c1c !important;
+    }
+
+    .accordion-drawer {
+      display: grid;
+      grid-template-rows: 0fr;
+      transition: grid-template-rows 0.25s ease;
+    }
+    .accordion-drawer.is-open {
+      grid-template-rows: 1fr;
+    }
+    .accordion-inner {
+      overflow: hidden;
+    }
+    .chevron-icon {
+      transition: transform 0.2s ease;
+    }
+    .chevron-icon.is-open-chevron {
+      transform: rotate(180deg);
     }
 
     .accent-btn:active:not(:disabled) { transform: scale(.98); }
@@ -1523,6 +1673,8 @@ function findTopBrandTargets() {
 
   allEls.forEach(el => {
     if (el.closest('#hatemBottomFooter')) return;
+    if (el.closest('#closeSidebarBtn, #openSidebarBtn, #mobileMenuBtn, [data-close-sidebar], [data-open-sidebar]')) return;
+
     const directText = Array.from(el.childNodes)
       .filter(n => n.nodeType === Node.TEXT_NODE)
       .map(n => n.textContent || '')
@@ -1533,13 +1685,46 @@ function findTopBrandTargets() {
       el.matches('[data-brand-home], #brandTitle, #appTitle, #topBrandTitle') ||
       directText.includes('منصة ستيب')
     ) {
-      const clickable = el.closest('a, button') || el;
-      targets.add(clickable);
+      const clickable = el.matches('a, button') ? el : (el.closest('a, button') || el);
+      if (!clickable.querySelector('#closeSidebarBtn, #openSidebarBtn, #mobileMenuBtn, button')) {
+        targets.add(clickable);
+      }
     }
   });
 
   return Array.from(targets);
 }
+
+document.addEventListener('click', (e) => {
+  const target = e.target;
+  if (!(target instanceof Element)) return;
+
+  // 1. زر إغلاق القائمة الجانبية أو الخلفية المعتمة
+  if (
+    target.closest('#closeSidebarBtn, #sidebarBackdrop, [data-close-sidebar]') ||
+    (target.closest('#sidebar') && target.closest('button') && !target.closest('nav') && target.id !== 'logout-btn')
+  ) {
+    e.preventDefault();
+    e.stopPropagation();
+    closeSidebar();
+    return;
+  }
+
+  // 2. زر فتح القائمة في الجوال
+  if (target.closest('#openSidebarBtn, #mobileMenuBtn, [data-open-sidebar], button[aria-label*="القائمة"], button[aria-label*="menu" i]')) {
+    e.preventDefault();
+    e.stopPropagation();
+    openSidebar();
+    return;
+  }
+
+  // 3. الضغط على عنوان "منصة ستيب" للعودة للرئيسية
+  const brandMatch = findTopBrandTargets().find(t => t === target || t.contains(target));
+  if (brandMatch) {
+    e.preventDefault();
+    navigateTo('dashboard');
+  }
+}, true);
 
 function getTelegramIconSvg(sizeClass = 'w-4 h-4') {
   return `
@@ -1608,14 +1793,6 @@ function bindTopTitleToDashboard() {
   });
 }
 
-document.addEventListener('click', (e) => {
-  const brandMatch = findTopBrandTargets().find(target => target === e.target || target.contains(e.target));
-  if (brandMatch) {
-    e.preventDefault();
-    navigateTo('dashboard');
-  }
-}, true);
-
 function syncScreens(options = {}) {
   const shouldScrollTop = options.scrollTop !== false;
   const onboarding = document.getElementById('onboardingScreen');
@@ -1649,7 +1826,7 @@ function syncScreens(options = {}) {
   }
 }
 
-/* الأيقونة المطابقة للصورة المرفقة (طبقات متدرجة من الأسفل للأعلى) */
+/* الأيقونات */
 const HASSANI_STACK_ICON_SVG = `
   <svg data-hassani-stack-icon="1" class="w-4 h-4 shrink-0" style="color: var(--text-secondary);" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true">
     <path d="M9.5 5h5l1.2 3.2H8.3L9.5 5z" />
@@ -1797,13 +1974,13 @@ function ensureExtraViewsExist() {
 
 function repairSidebarOnce() {
   if (isOrderingSidebar) return;
-  const sidebar = document.getElementById('sidebar');
+  const sidebar = document.getElementById('sidebar') || document.querySelector('aside');
   if (sidebar) {
     sidebar.style.overflowX = 'hidden';
     sidebar.style.maxWidth = '17rem';
   }
 
-  const nav = document.querySelector('#sidebar nav') || document.querySelector('.nav-btn')?.parentElement;
+  const nav = document.querySelector('#sidebar nav') || document.querySelector('aside nav') || document.querySelector('.nav-btn')?.parentElement;
   if (!nav) return;
 
   isOrderingSidebar = true;
@@ -1967,20 +2144,37 @@ function navigateTo(view) {
 }
 
 function openSidebar() {
-  const sb = document.getElementById('sidebar');
-  const bd = document.getElementById('sidebarBackdrop');
-  if (sb) sb.classList.remove('translate-x-full');
-  if (bd) bd.classList.remove('hidden');
   orderSidebarCleanly();
   stabilizeSidebarSurface();
+
+  const sb = document.getElementById('sidebar') || document.querySelector('aside');
+  const bd = document.getElementById('sidebarBackdrop');
+
+  if (bd) {
+    bd.classList.remove('hidden');
+    bd.style.display = 'block';
+    bd.style.zIndex = '9998';
+  }
+  if (sb) {
+    sb.classList.remove('translate-x-full', 'hidden');
+    sb.style.transform = 'translateX(0)';
+    sb.style.zIndex = '9999';
+  }
   applySectionFade();
 }
 
 function closeSidebar() {
-  const sb = document.getElementById('sidebar');
+  const sb = document.getElementById('sidebar') || document.querySelector('aside');
   const bd = document.getElementById('sidebarBackdrop');
-  if (sb) sb.classList.add('translate-x-full');
-  if (bd) bd.classList.add('hidden');
+
+  if (sb) {
+    sb.classList.add('translate-x-full');
+    sb.style.removeProperty('transform');
+  }
+  if (bd) {
+    bd.classList.add('hidden');
+    bd.style.display = 'none';
+  }
 }
 
 /* =====================================================================
@@ -2081,7 +2275,7 @@ function mountCleanFooterInsideContentArea() {
 }
 
 /* =====================================================================
-   لون أخضر أخف وعصري لإنجاز الدرس + زر تحديد كمكتمل خفيف غير غامق
+   لون أخضر أخف وعصري لإنجاز الدرس + زر تحديد كمكتمل
 ===================================================================== */
 function getCompletedLessonVisuals(isCompleted) {
   if (!isCompleted) {
@@ -2466,7 +2660,7 @@ function calcOverallProgress() {
 }
 
 /* =====================================================================
-   قسم الخطط: خطط 7 / 15 / 30 + خطة مخصصة + مهام يومية + نسخ واستيراد كود الخطة
+   قسم الخطط
 ===================================================================== */
 const CURRICULUM_TRACK_OPTIONS = [
   { key: 'grammar', label: 'القرامر', desc: 'قواعد اللغة الإنجليزية والأسئلة المتكررة' },
@@ -2479,6 +2673,98 @@ const CURRICULUM_TRACK_OPTIONS = [
 let selectedCustomPlanDay = 1;
 let generatedPlanShareCode = '';
 let plansSectionDelegationBound = false;
+
+function hasMeaningfulCustomPlanContent(planObj) {
+  if (!planObj || typeof planObj !== 'object') return false;
+  const hasTasks = Object.values(planObj.dailyTasks || {}).some(arr => Array.isArray(arr) && arr.length > 0);
+  const hasSelections = Object.values(planObj.daySelections || {}).some(sel => {
+    if (!sel || typeof sel !== 'object') return false;
+    return (Array.isArray(sel.lessonIds) && sel.lessonIds.length > 0) ||
+      (Array.isArray(sel.modelIds) && sel.modelIds.length > 0);
+  });
+  const hasCustomTitle = Boolean(String(planObj.title || '').trim() && String(planObj.title || '').trim() !== 'خطتي المخصصة');
+  return Boolean(planObj.active || hasTasks || hasSelections || hasCustomTitle);
+}
+
+function createFreshCustomPlan(nextIndex) {
+  return {
+    active: true,
+    title: `خطتي المخصصة ${nextIndex}`,
+    days: 14,
+    curriculumPerDay: ['grammar', 'reading', 'listening'],
+    dailyTasks: {},
+    daySelections: {}
+  };
+}
+
+function startBrandNewCustomPlan() {
+  const def = getDefaultState();
+  const currentCp = sanitizeCustomPlanObject(state.customPlan, def.customPlan);
+  const archived = Array.isArray(state.savedCustomPlans) ? [...state.savedCustomPlans] : [];
+
+  if (hasMeaningfulCustomPlanContent(currentCp)) {
+    const snapshot = JSON.parse(JSON.stringify(currentCp));
+    snapshot.active = false;
+    archived.unshift({
+      id: `plan-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      savedAt: new Date().toLocaleDateString('ar-SA'),
+      plan: snapshot
+    });
+  }
+
+  const nextPlanNum = archived.length + 1;
+  state.savedCustomPlans = archived;
+  state.customPlan = createFreshCustomPlan(nextPlanNum);
+  selectedCustomPlanDay = 1;
+  generatedPlanShareCode = buildShareablePlanCode();
+  saveState();
+  renderPlansSection();
+  renderDashboard();
+  showToast('تم حفظ خطتك السابقة في قسم الخطط وبدء خطة جديدة قابلة للتعديل.');
+}
+
+function loadArchivedCustomPlan(archiveId) {
+  const archived = Array.isArray(state.savedCustomPlans) ? [...state.savedCustomPlans] : [];
+  const targetIdx = archived.findIndex(item => item && item.id === archiveId);
+  if (targetIdx === -1) {
+    showToast('تعذر العثور على الخطة المحفوظة.');
+    return;
+  }
+
+  const def = getDefaultState();
+  const currentCp = sanitizeCustomPlanObject(state.customPlan, def.customPlan);
+  const pickedEntry = archived[targetIdx];
+  const pickedPlan = sanitizeCustomPlanObject(pickedEntry.plan, def.customPlan);
+
+  archived.splice(targetIdx, 1);
+  if (hasMeaningfulCustomPlanContent(currentCp)) {
+    const currentSnapshot = JSON.parse(JSON.stringify(currentCp));
+    currentSnapshot.active = false;
+    archived.unshift({
+      id: `plan-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      savedAt: new Date().toLocaleDateString('ar-SA'),
+      plan: currentSnapshot
+    });
+  }
+
+  pickedPlan.active = true;
+  state.savedCustomPlans = archived;
+  state.customPlan = pickedPlan;
+  selectedCustomPlanDay = 1;
+  generatedPlanShareCode = buildShareablePlanCode();
+  saveState();
+  renderPlansSection();
+  renderDashboard();
+  showToast(`تم فتح الخطة "${pickedPlan.title}" للتعديل.`);
+}
+
+function removeArchivedCustomPlan(archiveId) {
+  const archived = Array.isArray(state.savedCustomPlans) ? state.savedCustomPlans : [];
+  state.savedCustomPlans = archived.filter(item => item && item.id !== archiveId);
+  saveState();
+  renderPlansSection();
+  showToast('تمت إزالة الخطة المحفوظة من القائمة.');
+}
 
 function getAllCurriculumLessonsCatalog() {
   const units = typeof getSafeUnits === 'function'
@@ -2578,6 +2864,76 @@ function getDayPlanSelections(dayNum) {
     completedLessonIds: Array.isArray(entry.completedLessonIds) ? [...entry.completedLessonIds] : [],
     completedModelIds: Array.isArray(entry.completedModelIds) ? [...entry.completedModelIds] : []
   };
+}
+
+function getOtherDaysForPlanItem(kind, itemId, currentDay) {
+  const field = kind === 'lesson' ? 'lessonIds' : 'modelIds';
+  const selections = state.customPlan?.daySelections || {};
+  return Object.entries(selections)
+    .filter(([day, value]) => Number(day) !== Number(currentDay) && Array.isArray(value?.[field]) && value[field].includes(itemId))
+    .map(([day]) => Number(day))
+    .sort((a, b) => a - b);
+}
+
+function setPlanItemOnDay(kind, itemId, targetDay, moveFromDays = []) {
+  const field = kind === 'lesson' ? 'lessonIds' : 'modelIds';
+  const doneField = kind === 'lesson' ? 'completedLessonIds' : 'completedModelIds';
+  const selections = { ...(state.customPlan?.daySelections || {}) };
+  moveFromDays.forEach(day => {
+    const key = String(day);
+    const entry = { ...(selections[key] || {}) };
+    entry[field] = (entry[field] || []).filter(id => id !== itemId);
+    entry[doneField] = (entry[doneField] || []).filter(id => id !== itemId);
+    selections[key] = entry;
+  });
+  const targetKey = String(targetDay);
+  const target = { ...(selections[targetKey] || {}) };
+  target[field] = Array.from(new Set([...(target[field] || []), itemId]));
+  selections[targetKey] = target;
+  state.customPlan = { ...state.customPlan, active: true, daySelections: selections };
+  generatedPlanShareCode = buildShareablePlanCode();
+  saveState();
+  renderPlansSection();
+  renderDashboard();
+}
+
+function showPlanItemDuplicateDialog(kind, itemId, targetDay, existingDays) {
+  const label = kind === 'lesson' ? 'الدرس' : 'النموذج';
+  document.getElementById('planItemDuplicateDialog')?.remove();
+  const dialog = document.createElement('div');
+  dialog.id = 'planItemDuplicateDialog';
+  dialog.className = 'fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75';
+  dialog.setAttribute('role', 'dialog');
+  dialog.setAttribute('aria-modal', 'true');
+  dialog.innerHTML = `<div class="surface-card w-full max-w-md rounded-2xl p-5 sm:p-6 space-y-4 shadow-2xl">
+    <div class="space-y-2"><span class="accent-badge inline-block text-xs font-bold px-2.5 py-1 rounded-full">${label} محدد مسبقاً</span>
+    <h3 class="text-lg font-bold">تم اختيار هذا ${label} في ${existingDays.map(d => `اليوم ${d}`).join('، ')}</h3>
+    <p class="text-sm leading-relaxed" style="color:var(--text-secondary)">هل تريد إضافته أيضاً لليوم ${targetDay} أو نقله من يومه السابق؟</p></div>
+    <div class="grid grid-cols-1 sm:grid-cols-2 gap-2"><button type="button" data-duplicate-action="add" class="accent-btn px-3 py-3 rounded-xl text-xs sm:text-sm font-bold">إضافته مرة أخرى</button>
+    <button type="button" data-duplicate-action="move" class="subtle-box px-3 py-3 rounded-xl text-xs sm:text-sm font-bold">نقله إلى هذا اليوم</button></div>
+    <button type="button" data-duplicate-action="cancel" class="w-full elevated-box px-3 py-2.5 rounded-xl text-xs font-semibold">إلغاء</button></div>`;
+  document.body.appendChild(dialog);
+  dialog.addEventListener('click', event => {
+    if (event.target === dialog) { dialog.remove(); return; }
+    const action = event.target.closest('[data-duplicate-action]')?.getAttribute('data-duplicate-action');
+    if (!action) return;
+    dialog.remove();
+    if (action === 'add') setPlanItemOnDay(kind, itemId, targetDay);
+    if (action === 'move') setPlanItemOnDay(kind, itemId, targetDay, existingDays);
+  });
+}
+
+function handlePlanItemSelection(kind, itemId, targetDay) {
+  const current = getDayPlanSelections(targetDay);
+  const field = kind === 'lesson' ? 'lessonIds' : 'modelIds';
+  if (current[field].includes(itemId)) {
+    if (kind === 'lesson') toggleLessonInDayPlan(targetDay, itemId);
+    else toggleModelInDayPlan(targetDay, itemId);
+    return;
+  }
+  const elsewhere = getOtherDaysForPlanItem(kind, itemId, targetDay);
+  if (elsewhere.length) showPlanItemDuplicateDialog(kind, itemId, targetDay, elsewhere);
+  else setPlanItemOnDay(kind, itemId, targetDay);
 }
 
 function updateDayPlanSelections(dayNum, mutatorFn) {
@@ -2706,7 +3062,7 @@ function addCustomTaskToDay(dayNum) {
 function toggleCustomTaskDone(dayNum, taskId) {
   const cp = state.customPlan || getDefaultState().customPlan;
   const key = String(dayNum);
-  const currentTasks = Array.isArray(cp.dailyTasks?.[key]) ? cp.dailyTasks[key] : [];
+  const currentTasks = Array.isArray(cp.dailyTasks?.[key]) ? [...cp.dailyTasks[key]] : [];
   const nextTasks = currentTasks.map(t => (t.id === taskId ? { ...t, done: !t.done } : t));
 
   state.customPlan = {
@@ -2726,7 +3082,7 @@ function toggleCustomTaskDone(dayNum, taskId) {
 function deleteCustomTask(dayNum, taskId) {
   const cp = state.customPlan || getDefaultState().customPlan;
   const key = String(dayNum);
-  const currentTasks = Array.isArray(cp.dailyTasks?.[key]) ? cp.dailyTasks[key] : [];
+  const currentTasks = Array.isArray(cp.dailyTasks?.[key]) ? [...cp.dailyTasks[key]] : [];
   const nextTasks = currentTasks.filter(t => t.id !== taskId);
 
   state.customPlan = {
@@ -2952,6 +3308,33 @@ let dayPickerCategory = 'lessons'; // 'lessons' | 'models'
 let dayModelGroup = 'frequent'; // 'frequent' | 'basic'
 let dayModelSubFilter = 'all'; // 'all' | 'grammar' | 'reading' | 'listening'
 
+function applyCustomDaysValue(newDays, shouldToast = false) {
+  const clamped = Math.max(1, Math.min(90, parseInt(newDays, 10) || 14));
+  const titleEl = document.getElementById('customPlanTitleInput');
+  const title = (titleEl?.value || '').trim() || (state.customPlan?.title || 'خطتي المخصصة');
+  const cp = state.customPlan || getDefaultState().customPlan;
+
+  state.customPlan = {
+    ...cp,
+    active: true,
+    title,
+    days: clamped
+  };
+
+  if (selectedCustomPlanDay > clamped) {
+    selectedCustomPlanDay = clamped;
+  }
+
+  generatedPlanShareCode = buildShareablePlanCode();
+  saveState();
+  renderPlansSection();
+  renderDashboard();
+
+  if (shouldToast) {
+    showToast(`تم ضبط مدة الخطة على ${clamped} ${clamped === 1 ? 'يوم' : 'أيام'}.`);
+  }
+}
+
 function bindPlansSectionDelegation(container) {
   if (!container || plansSectionDelegationBound) return;
   plansSectionDelegationBound = true;
@@ -2959,6 +3342,61 @@ function bindPlansSectionDelegation(container) {
   container.addEventListener('click', (e) => {
     const target = e.target;
     if (!(target instanceof Element)) return;
+
+    // التحكم السريع في عدد أيام الخطة (- / + / اختصارات / حتى الاختبار)
+    const stepDaysBtn = target.closest('[data-step-plan-days]');
+    if (stepDaysBtn) {
+      e.preventDefault();
+      e.stopPropagation();
+      const delta = parseInt(stepDaysBtn.getAttribute('data-step-plan-days'), 10) || 0;
+      const currentDays = Math.max(1, Math.min(90, parseInt(state.customPlan?.days, 10) || 14));
+      applyCustomDaysValue(currentDays + delta, false);
+      return;
+    }
+
+    const quickDaysBtn = target.closest('[data-quick-plan-days]');
+    if (quickDaysBtn) {
+      e.preventDefault();
+      e.stopPropagation();
+      const val = parseInt(quickDaysBtn.getAttribute('data-quick-plan-days'), 10) || 14;
+      applyCustomDaysValue(val, true);
+      return;
+    }
+
+    if (target.closest('#syncDaysToExamBtn')) {
+      e.preventDefault();
+      e.stopPropagation();
+      const rem = calcDaysRemaining(state.profile?.examDate);
+      if (!state.profile?.examDate || rem <= 0) {
+        showToast('تاريخ الاختبار غير محدد أو قد مضى؛ حدده من الإعدادات أولاً.');
+        return;
+      }
+      applyCustomDaysValue(Math.min(90, rem), true);
+      return;
+    }
+
+    if (target.closest('#startBrandNewPlanBtn')) {
+      e.preventDefault();
+      e.stopPropagation();
+      startBrandNewCustomPlan();
+      return;
+    }
+
+    const loadArchiveBtn = target.closest('[data-load-archived-plan]');
+    if (loadArchiveBtn) {
+      e.preventDefault();
+      e.stopPropagation();
+      loadArchivedCustomPlan(loadArchiveBtn.getAttribute('data-load-archived-plan'));
+      return;
+    }
+
+    const delArchiveBtn = target.closest('[data-remove-archived-plan]');
+    if (delArchiveBtn) {
+      e.preventDefault();
+      e.stopPropagation();
+      removeArchivedCustomPlan(delArchiveBtn.getAttribute('data-remove-archived-plan'));
+      return;
+    }
 
     const presetBtn = target.closest('[data-preset-plan]');
     if (presetBtn) {
@@ -3041,7 +3479,7 @@ function bindPlansSectionDelegation(container) {
     if (pickLessonBtn) {
       e.preventDefault();
       e.stopPropagation();
-      toggleLessonInDayPlan(selectedCustomPlanDay, pickLessonBtn.getAttribute('data-pick-day-lesson'));
+      handlePlanItemSelection('lesson', pickLessonBtn.getAttribute('data-pick-day-lesson'), selectedCustomPlanDay);
       return;
     }
 
@@ -3049,7 +3487,7 @@ function bindPlansSectionDelegation(container) {
     if (pickModelBtn) {
       e.preventDefault();
       e.stopPropagation();
-      toggleModelInDayPlan(selectedCustomPlanDay, pickModelBtn.getAttribute('data-pick-day-model'));
+      handlePlanItemSelection('model', pickModelBtn.getAttribute('data-pick-day-model'), selectedCustomPlanDay);
       return;
     }
 
@@ -3132,12 +3570,41 @@ function bindPlansSectionDelegation(container) {
   container.addEventListener('input', (e) => {
     const target = e.target;
     if (!(target instanceof Element)) return;
+
+    if (target.id === 'customPlanDaysSlider') {
+      const val = Math.max(1, Math.min(90, parseInt(target.value, 10) || 14));
+      const badge = document.getElementById('customPlanDaysLiveBadge');
+      const hiddenInput = document.getElementById('customPlanDaysInput');
+      if (badge) badge.textContent = `${val} ${val === 1 ? 'يوم' : 'أيام'}`;
+      if (hiddenInput) hiddenInput.value = String(val);
+      return;
+    }
+
+    if (target.id === 'customPlanDaysInput') {
+      const val = Math.max(1, Math.min(90, parseInt(target.value, 10) || 1));
+      const slider = document.getElementById('customPlanDaysSlider');
+      const badge = document.getElementById('customPlanDaysLiveBadge');
+      if (slider) slider.value = String(val);
+      if (badge) badge.textContent = `${val} ${val === 1 ? 'يوم' : 'أيام'}`;
+      return;
+    }
+
     if (target.id === 'dayLessonSearchInput') {
       dayLessonSearchText = target.value || '';
       renderPlansSection();
     } else if (target.id === 'dayModelSearchInput') {
       dayModelSearchText = target.value || '';
       renderPlansSection();
+    }
+  });
+
+  container.addEventListener('change', (e) => {
+    const target = e.target;
+    if (!(target instanceof Element)) return;
+    if (target.id === 'customPlanDaysSlider') {
+      applyCustomDaysValue(target.value, false);
+    } else if (target.id === 'customPlanDaysInput') {
+      applyCustomDaysValue(target.value, false);
     }
   });
 
@@ -3157,10 +3624,13 @@ function renderPlansSection() {
   if (!container) return;
 
   bindPlansSectionDelegation(container);
-  container.classList.remove('hidden');
-  container.style.display = 'block';
+  const isPlansActive = activeNav === 'plans';
+  container.classList.toggle('hidden', !isPlansActive);
+  container.style.display = isPlansActive ? '' : 'none';
+  if (!isPlansActive) return;
 
   const cp = state.customPlan || getDefaultState().customPlan;
+  const savedPlans = Array.isArray(state.savedCustomPlans) ? state.savedCustomPlans : [];
   const totalDays = Math.max(1, Math.min(90, parseInt(cp.days, 10) || 14));
   if (selectedCustomPlanDay > totalDays) selectedCustomPlanDay = 1;
 
@@ -3267,10 +3737,77 @@ function renderPlansSection() {
             </p>
           </div>
         </div>
-        <span class="accent-badge text-xs font-bold px-3 py-1.5 rounded-xl self-start sm:self-center shrink-0">
-          ${isCustomActive ? `${escapeHtml(cp.title)} (${totalDays} يوم)` : getPlanDisplayName(currentPreset)}
-        </span>
+        <div class="flex flex-wrap items-center gap-2 self-start sm:self-center shrink-0">
+          <button
+            type="button"
+            id="startBrandNewPlanBtn"
+            class="accent-btn px-4 py-2 rounded-xl text-xs sm:text-sm font-bold cursor-pointer transition"
+          >
+            + خطة جديدة
+          </button>
+          <span class="accent-badge text-xs font-bold px-3 py-1.5 rounded-xl">
+            ${isCustomActive ? `${escapeHtml(cp.title)} (${totalDays} يوم)` : getPlanDisplayName(currentPreset)}
+          </span>
+        </div>
       </div>
+
+      ${savedPlans.length ? `
+        <div class="surface-card rounded-2xl p-5 sm:p-6 space-y-4">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 class="text-base sm:text-lg font-bold">خططك المحفوظة (${savedPlans.length})</h3>
+              <p class="text-xs" style="color: var(--text-muted);">
+                خططك السابقة محفوظة هنا دون حذف؛ يمكنك فتح أي خطة لتعديلها أو إزالتها من القائمة.
+              </p>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+            ${savedPlans.map(entry => {
+              const pObj = entry.plan || {};
+              const daysCount = Math.max(1, Math.min(90, parseInt(pObj.days, 10) || 14));
+              const selCount = Object.values(pObj.daySelections || {}).reduce(
+                (acc, s) => acc + ((s?.lessonIds?.length || 0) + (s?.modelIds?.length || 0)),
+                0
+              );
+              const tasksCount = Object.values(pObj.dailyTasks || {}).reduce(
+                (acc, arr) => acc + (Array.isArray(arr) ? arr.length : 0),
+                0
+              );
+              return `
+                <div class="subtle-box rounded-2xl p-4 flex flex-col justify-between gap-3">
+                  <div class="space-y-1">
+                    <div class="flex items-center justify-between gap-2">
+                      <span class="accent-badge text-[11px] font-bold px-2.5 py-0.5 rounded-full">${daysCount} أيام</span>
+                      ${entry.savedAt ? `<span class="text-[11px]" style="color: var(--text-muted);">${escapeHtml(entry.savedAt)}</span>` : ''}
+                    </div>
+                    <div class="font-bold text-sm sm:text-base">${escapeHtml(pObj.title || 'خطة محفوظة')}</div>
+                    <div class="text-xs" style="color: var(--text-secondary);">
+                      ${selCount} درس/نموذج • ${tasksCount} مهمة إضافية
+                    </div>
+                  </div>
+                  <div class="flex items-center justify-between gap-2 pt-1">
+                    <button
+                      type="button"
+                      data-load-archived-plan="${escapeHtml(entry.id)}"
+                      class="accent-btn px-3.5 py-2 rounded-xl text-xs font-semibold cursor-pointer"
+                    >
+                      فتح وتعديل الخطة
+                    </button>
+                    <button
+                      type="button"
+                      data-remove-archived-plan="${escapeHtml(entry.id)}"
+                      class="px-3 py-2 rounded-xl text-xs font-semibold text-rose-400 hover:bg-rose-500/10 cursor-pointer"
+                    >
+                      حذف من المحفوظات
+                    </button>
+                  </div>
+                </div>
+              `;
+            }).join('')}
+          </div>
+        </div>
+      ` : ''}
 
       <div class="surface-card rounded-2xl p-5 sm:p-6 space-y-4">
         <div>
@@ -3329,16 +3866,21 @@ function renderPlansSection() {
             />
           </div>
 
-          <div class="space-y-1.5">
-            <label for="customPlanDaysInput" class="block text-xs font-bold" style="color: var(--text-secondary);">عدد أيام الخطة (1 - 90)</label>
-            <input
-              type="number"
-              id="customPlanDaysInput"
-              min="1"
-              max="90"
-              value="${totalDays}"
-              class="w-full subtle-box rounded-xl px-4 py-2.5 text-xs sm:text-sm outline-none"
-            />
+          <div class="space-y-2 min-w-0">
+            <label for="customPlanDaysInput" class="block text-xs font-bold" style="color: var(--text-secondary);">مدة الخطة (1–90 يوم)</label>
+            <div class="grid grid-cols-[44px_minmax(0,1fr)_44px] gap-2 items-center">
+              <button type="button" data-step-plan-days="-1" aria-label="تقليل يوم" class="subtle-box min-h-11 rounded-xl text-lg font-bold">−</button>
+              <input type="number" id="customPlanDaysInput" min="1" max="90" value="${totalDays}" inputmode="numeric" class="w-full min-w-0 subtle-box rounded-xl px-3 py-2.5 text-center text-sm font-bold outline-none" />
+              <button type="button" data-step-plan-days="1" aria-label="زيادة يوم" class="subtle-box min-h-11 rounded-xl text-lg font-bold">+</button>
+            </div>
+            <input type="range" id="customPlanDaysSlider" min="1" max="90" value="${totalDays}" aria-label="شريط اختيار مدة الخطة" class="w-full plan-days-slider" />
+            <div class="flex items-center justify-between gap-2">
+              <span id="customPlanDaysLiveBadge" class="text-[11px] font-semibold" style="color:var(--text-muted)">${totalDays} ${totalDays === 1 ? 'يوم' : 'أيام'}</span>
+              <button type="button" id="syncDaysToExamBtn" class="subtle-box px-3 py-2 rounded-lg text-[11px] sm:text-xs font-semibold">حتى موعد الاختبار</button>
+            </div>
+            <div class="grid grid-cols-4 gap-1.5">
+              ${[7, 14, 15, 30].map(days => `<button type="button" data-quick-plan-days="${days}" class="subtle-box min-h-10 rounded-lg text-[11px] font-bold">${days} يوم</button>`).join('')}
+            </div>
           </div>
         </div>
 
@@ -3560,19 +4102,24 @@ function renderPlansSection() {
                   <div class="grid grid-cols-1 md:grid-cols-2 gap-2 max-h-64 overflow-y-auto pr-1">
                     ${filteredLessonsForPicker.length ? filteredLessonsForPicker.map(les => {
                       const selected = daySel.lessonIds.includes(les.id);
+                      const otherDays = getOtherDaysForPlanItem('lesson', les.id, selectedCustomPlanDay);
+                      const isDark = typeof isDarkThemeActive === 'function' ? isDarkThemeActive() : document.documentElement.classList.contains('dark');
+                      const chosenStyle = isDark
+                        ? 'border: 1.5px solid rgba(52,211,153,.58); background:linear-gradient(125deg,rgba(16,185,129,.16),rgba(15,23,42,.88) 78%); box-shadow:0 0 0 2px rgba(16,185,129,.12);'
+                        : 'border: 1.5px solid rgba(5,150,105,.4); background:linear-gradient(125deg,rgba(16,185,129,.10),rgba(240,253,250,.98) 78%); box-shadow:0 0 0 2px rgba(16,185,129,.08);';
                       return `
                         <button
                           type="button"
                           data-pick-day-lesson="${les.id}"
-                          style="${selected ? 'border: 2px solid var(--accent-border); box-shadow: 0 0 0 2px var(--accent-soft);' : ''}"
-                          class="p-3 rounded-xl text-right cursor-pointer transition flex items-center justify-between gap-2 ${selected ? 'accent-btn' : 'elevated-box'}"
+                          style="${selected ? chosenStyle : ''}"
+                          class="p-3 rounded-xl text-right cursor-pointer transition flex items-center justify-between gap-2 ${selected ? (isDark ? 'text-emerald-100' : 'text-emerald-900') : 'elevated-box'}"
                         >
                           <div class="min-w-0">
                             <div class="text-[10px] font-bold opacity-80">${escapeHtml(les.sectionLabel)}</div>
                             <div class="text-xs font-bold truncate">${escapeHtml(les.title)}</div>
                           </div>
-                          <span class="text-xs font-extrabold shrink-0 px-2 py-0.5 rounded-lg ${selected ? 'bg-white/20 text-white' : 'subtle-box'}">
-                            ${selected ? '✓ مختار' : '+ اختيار'}
+                          <span class="text-[10px] sm:text-xs font-extrabold shrink-0 px-2 py-1 rounded-lg ${selected || otherDays.length ? `border border-emerald-400/30 bg-emerald-500/10 ${isDark ? 'text-emerald-300' : 'text-emerald-800'}` : 'subtle-box'}">
+                            ${selected ? '✓ لهذا اليوم' : otherDays.length ? `محدد يوم ${otherDays.join('، ')}` : '+ اختيار'}
                           </span>
                         </button>
                       `;
@@ -3649,19 +4196,24 @@ function renderPlansSection() {
                   <div class="grid grid-cols-1 md:grid-cols-2 gap-2 max-h-64 overflow-y-auto pr-1">
                     ${filteredModelsForPicker.length ? filteredModelsForPicker.map(mod => {
                       const selected = daySel.modelIds.includes(mod.id);
+                      const otherDays = getOtherDaysForPlanItem('model', mod.id, selectedCustomPlanDay);
+                      const isDark = typeof isDarkThemeActive === 'function' ? isDarkThemeActive() : document.documentElement.classList.contains('dark');
+                      const chosenStyle = isDark
+                        ? 'border: 1.5px solid rgba(52,211,153,.58); background:linear-gradient(125deg,rgba(16,185,129,.16),rgba(15,23,42,.88) 78%); box-shadow:0 0 0 2px rgba(16,185,129,.12);'
+                        : 'border: 1.5px solid rgba(5,150,105,.4); background:linear-gradient(125deg,rgba(16,185,129,.10),rgba(240,253,250,.98) 78%); box-shadow:0 0 0 2px rgba(16,185,129,.08);';
                       return `
                         <button
                           type="button"
                           data-pick-day-model="${mod.id}"
-                          style="${selected ? 'border: 2px solid var(--accent-border); box-shadow: 0 0 0 2px var(--accent-soft);' : ''}"
-                          class="p-3 rounded-xl text-right cursor-pointer transition flex items-center justify-between gap-2 ${selected ? 'accent-btn' : 'elevated-box'}"
+                          style="${selected ? chosenStyle : ''}"
+                          class="p-3 rounded-xl text-right cursor-pointer transition flex items-center justify-between gap-2 ${selected ? (isDark ? 'text-emerald-100' : 'text-emerald-900') : 'elevated-box'}"
                         >
                           <div class="min-w-0">
                             <div class="text-[10px] font-bold opacity-80">${escapeHtml(mod.sectionLabel)}</div>
                             <div class="text-xs font-bold truncate">${escapeHtml(mod.title)}</div>
                           </div>
-                          <span class="text-xs font-extrabold shrink-0 px-2 py-0.5 rounded-lg ${selected ? 'bg-white/20 text-white' : 'subtle-box'}">
-                            ${selected ? '✓ مختار' : '+ اختيار'}
+                          <span class="text-[10px] sm:text-xs font-extrabold shrink-0 px-2 py-1 rounded-lg ${selected || otherDays.length ? `border border-emerald-400/30 bg-emerald-500/10 ${isDark ? 'text-emerald-300' : 'text-emerald-800'}` : 'subtle-box'}">
+                            ${selected ? '✓ لهذا اليوم' : otherDays.length ? `محدد يوم ${otherDays.join('، ')}` : '+ اختيار'}
                           </span>
                         </button>
                       `;
@@ -4079,6 +4631,16 @@ function renderPlanSection() {
   const container = document.getElementById('planSectionList');
   if (!container) return;
 
+  if (!items.length) {
+    container.innerHTML = `
+      <div class="surface-card rounded-2xl p-8 text-center space-y-2">
+        <div class="text-base font-bold">لا توجد دروس محمّلة في هذا القسم حالياً</div>
+        <p class="text-xs" style="color: var(--text-muted);">تأكد من تحميل ملف بيانات الدروس (data.js) قبل app.js.</p>
+      </div>
+    `;
+    return;
+  }
+
   const idleBtnStyle = getUncompletedActionBtnStyle();
 
   container.innerHTML = items.map(item => {
@@ -4420,6 +4982,8 @@ function toggleLessonComplete(lessonId) {
     return data;
   })();
 
+  window.HASSANI_MODELS_DATA = HASSANI_MODELS;
+
   let activeHassaniGroup = 'frequent';
   let activeFullSectionTab = 'grammar';
   let activeFrequentSubTab = 'all';
@@ -4702,90 +5266,63 @@ function toggleLessonComplete(lessonId) {
         </div>
       `;
 
-      const selectGroup = (groupKey) => {
-        const groupChanged = activeHassaniGroup !== groupKey;
-        activeHassaniGroup = groupKey;
-        expandedHassaniModelId = null;
-        renderHassaniModelsSection(groupChanged);
-      };
+    }
 
-      const freqCard = sectionEl.querySelector('#frequentMainSelectorCard');
-      const fullCard = sectionEl.querySelector('#fullModelsSelectorCard');
-
-      freqCard?.addEventListener('click', () => selectGroup('frequent'));
-      freqCard?.addEventListener('keydown', (e) => {
-        if (e.key === 'Enter' || e.key === ' ') {
-          e.preventDefault();
-          selectGroup('frequent');
-        }
-      });
-
-      fullCard?.addEventListener('click', () => selectGroup('full'));
-      fullCard?.addEventListener('keydown', (e) => {
-        if (e.key === 'Enter' || e.key === ' ') {
-          e.preventDefault();
-          selectGroup('full');
-        }
-      });
-
-      sectionEl.querySelectorAll('.freq-sub-btn').forEach(btn => {
-        btn.addEventListener('click', () => {
+    if (!sectionEl.dataset.hassaniEventsBound) {
+      sectionEl.dataset.hassaniEventsBound = 'true';
+      sectionEl.addEventListener('click', (event) => {
+        const target = event.target instanceof Element ? event.target : null;
+        if (!target) return;
+        const freq = target.closest('#frequentMainSelectorCard');
+        const full = target.closest('#fullModelsSelectorCard');
+        const freqTab = target.closest('.freq-sub-btn');
+        const fullTab = target.closest('.full-sec-btn');
+        const scope = target.closest('#hassaniScopeBtn');
+        const clear = target.closest('#hassaniClearSearchBtn');
+        if (freq || full) {
+          activeHassaniGroup = freq ? 'frequent' : 'full';
+          expandedHassaniModelId = null;
+          renderHassaniModelsSection(true);
+        } else if (freqTab) {
           activeHassaniGroup = 'frequent';
-          activeFrequentSubTab = btn.dataset.freqSub;
+          activeFrequentSubTab = freqTab.dataset.freqSub || 'all';
           expandedHassaniModelId = null;
           renderHassaniModelsSection(false);
-        });
-      });
-
-      sectionEl.querySelectorAll('.full-sec-btn').forEach(btn => {
-        btn.addEventListener('click', () => {
+        } else if (fullTab) {
           activeHassaniGroup = 'full';
-          activeFullSectionTab = btn.dataset.fullSec;
+          activeFullSectionTab = fullTab.dataset.fullSec || 'grammar';
           expandedHassaniModelId = null;
           renderHassaniModelsSection(false);
-        });
-      });
-
-      const startQuizBtn = sectionEl.querySelector('#hassaniStartSectionQuizBtn');
-      if (startQuizBtn) {
-        startQuizBtn.addEventListener('click', () => {
+        } else if (target.closest('#hassaniStartSectionQuizBtn')) {
           startHassaniSectionQuiz();
-        });
-      }
-
-      const searchInput = sectionEl.querySelector('#hassaniSearchInput');
-      const scopeBtn = sectionEl.querySelector('#hassaniScopeBtn');
-      const clearBtn = sectionEl.querySelector('#hassaniClearSearchBtn');
-
-      if (searchInput) {
-        searchInput.addEventListener('input', (e) => {
-          hassaniSearchQuery = (e.target.value || '').trim();
-          if (clearBtn) {
-            clearBtn.classList.toggle('hidden', !hassaniSearchQuery);
-          }
-          renderHassaniModelsSection(false);
-        });
-      }
-
-      if (scopeBtn) {
-        scopeBtn.addEventListener('click', () => {
+        } else if (scope) {
           hassaniSearchAllSections = !hassaniSearchAllSections;
-          scopeBtn.textContent = hassaniSearchAllSections ? 'بحث في كل الأقسام' : 'القسم الحالي';
+          scope.textContent = hassaniSearchAllSections ? 'بحث في كل الأقسام' : 'القسم الحالي';
           renderHassaniModelsSection(false);
-        });
-      }
-
-      if (clearBtn) {
-        clearBtn.addEventListener('click', () => {
+        } else if (clear) {
           hassaniSearchQuery = '';
-          if (searchInput) {
-            searchInput.value = '';
-            searchInput.focus();
-          }
-          clearBtn.classList.add('hidden');
+          const input = sectionEl.querySelector('#hassaniSearchInput');
+          if (input) { input.value = ''; input.focus(); }
+          clear.classList.add('hidden');
           renderHassaniModelsSection(false);
-        });
-      }
+        }
+      });
+      sectionEl.addEventListener('keydown', (event) => {
+        if ((event.key === 'Enter' || event.key === ' ') && event.target instanceof Element) {
+          const card = event.target.closest('#frequentMainSelectorCard, #fullModelsSelectorCard');
+          if (!card) return;
+          event.preventDefault();
+          activeHassaniGroup = card.id === 'frequentMainSelectorCard' ? 'frequent' : 'full';
+          expandedHassaniModelId = null;
+          renderHassaniModelsSection(true);
+        }
+      });
+      sectionEl.addEventListener('input', (event) => {
+        if (event.target?.id !== 'hassaniSearchInput') return;
+        hassaniSearchQuery = (event.target.value || '').trim();
+        sectionEl.querySelector('#hassaniClearSearchBtn')?.classList.toggle('hidden', !hassaniSearchQuery);
+        renderHassaniModelsSection(false);
+      });
     }
   }
 
@@ -5066,40 +5603,27 @@ function toggleLessonComplete(lessonId) {
       `;
     }).join('');
 
-    listEl.querySelectorAll('[data-hassani-trigger]').forEach(trigger => {
-      trigger.addEventListener('click', (e) => {
+    listEl.onclick = (e) => {
+      const target = e.target instanceof Element ? e.target : null;
+      if (!target) return;
+      const trigger = target.closest('[data-hassani-trigger]');
+      const pdf = target.closest('[data-hassani-pdf-btn]');
+      const quiz = target.closest('[data-hassani-quiz-btn]');
+      const complete = target.closest('[data-hassani-complete-btn]');
+      if (pdf) {
+        e.preventDefault(); e.stopPropagation();
+        openHassaniPdf(pdf.getAttribute('data-hassani-pdf-btn'));
+      } else if (quiz) {
+        e.preventDefault(); e.stopPropagation();
+        startSingleHassaniModelQuiz(quiz.getAttribute('data-hassani-quiz-btn'));
+      } else if (complete) {
+        e.preventDefault(); e.stopPropagation();
+        toggleHassaniModelComplete(complete.getAttribute('data-hassani-complete-btn'));
+      } else if (trigger) {
         e.preventDefault();
-        const modelId = trigger.getAttribute('data-hassani-trigger');
-        if (modelId) toggleHassaniModelCard(modelId);
-      });
-    });
-
-    listEl.querySelectorAll('[data-hassani-pdf-btn]').forEach(btn => {
-      btn.addEventListener('click', (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        const modelId = btn.getAttribute('data-hassani-pdf-btn');
-        if (modelId) openHassaniPdf(modelId);
-      });
-    });
-
-    listEl.querySelectorAll('[data-hassani-quiz-btn]').forEach(btn => {
-      btn.addEventListener('click', (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        const modelId = btn.getAttribute('data-hassani-quiz-btn');
-        if (modelId) startSingleHassaniModelQuiz(modelId);
-      });
-    });
-
-    listEl.querySelectorAll('[data-hassani-complete-btn]').forEach(btn => {
-      btn.addEventListener('click', (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        const modelId = btn.getAttribute('data-hassani-complete-btn');
-        if (modelId) toggleHassaniModelComplete(modelId);
-      });
-    });
+        toggleHassaniModelCard(trigger.getAttribute('data-hassani-trigger'));
+      }
+    };
   }
 
   window.renderHassaniModelsSection = renderHassaniModelsSection;
@@ -5199,7 +5723,7 @@ function getCleanImportantLinks() {
     },
     {
       title: 'قروب مناقشة ومساعدة STEP (@STEP_5117)',
-      subtitle: 'تجمع الطلاب لمناقشة الأسئلة والتجارب والاستفسارات',
+      subtitle: 'تجمع طلابي للإجابة على الاستفسارات ومشاركة الفائدة',
       url: 'https://t.me/STEP_5117'
     }
   ];
@@ -5207,33 +5731,410 @@ function getCleanImportantLinks() {
 
 function renderLinksSection() {
   ensureExtraViewsExist();
-  ensureExtraNavButtonsExist();
-
   const grid = document.getElementById('importantLinksGrid');
   if (!grid) return;
 
   const links = getCleanImportantLinks();
 
   grid.innerHTML = links.map(link => {
-    const hasTelegramMark = isTelegramResourceLink(link);
+    const isTg = isTelegramResourceLink(link);
     return `
-      <div class="surface-card rounded-2xl p-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-        <div class="space-y-1.5">
+      <a
+        href="${link.url}"
+        target="_blank"
+        rel="noopener noreferrer"
+        class="surface-card rounded-2xl p-5 flex items-center justify-between gap-4 hover:opacity-95 transition"
+      >
+        <div class="space-y-1.5 min-w-0">
           <div class="flex flex-wrap items-center gap-2">
-            <span class="font-bold text-base">${escapeHtml(link.title || '')}</span>
-            ${hasTelegramMark ? getTelegramMarkHtml() : ''}
+            <span class="font-bold text-base">${escapeHtml(link.title)}</span>
+            ${isTg ? getTelegramMarkHtml() : ''}
           </div>
-          <p class="text-xs" style="color: var(--text-muted);">${escapeHtml(link.subtitle || '')}</p>
+          <div class="text-xs leading-relaxed" style="color: var(--text-muted);">${escapeHtml(link.subtitle)}</div>
         </div>
-        <a
-          href="${link.url || '#'}"
-          target="_blank"
-          rel="noopener noreferrer"
-          class="accent-btn px-4 py-2.5 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 shrink-0"
-        >
-          ${hasTelegramMark ? `${getTelegramIconSvg('w-3.5 h-3.5')}<span>فتح في تيليجرام</span>` : '<span>فتح الرابط</span>'}
-          <span>↗</span>
-        </a>
+        <div class="elevated-box w-10 h-10 rounded-xl flex items-center justify-center shrink-0">
+          ${isTg ? getTelegramIconSvg('w-5 h-5') : '<span class="text-sm font-bold">↗</span>'}
+        </div>
+      </a>
+    `;
+  }).join('');
+
+  applySectionFade();
+}
+
+/* =====================================================================
+   واجهة الاختبار المستقلة + المؤقت والتقرير التلقائي
+===================================================================== */
+function stopRunnerTimer() {
+  if (runnerTimerInterval) {
+    clearInterval(runnerTimerInterval);
+    runnerTimerInterval = null;
+  }
+}
+
+function updateRunnerElapsedUi() {
+  const timerEl = document.getElementById('runnerElapsedTimer');
+  if (!timerEl) return;
+  const mins = Math.floor(runnerElapsedSeconds / 60);
+  const secs = runnerElapsedSeconds % 60;
+  timerEl.textContent = `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+}
+
+function startRunnerTimer() {
+  stopRunnerTimer();
+  runnerElapsedSeconds = 0;
+  updateRunnerElapsedUi();
+  runnerTimerInterval = setInterval(() => {
+    runnerElapsedSeconds += 1;
+    updateRunnerElapsedUi();
+  }, 1000);
+}
+
+function openLessonQuiz(section, lessonId) {
+  const units = getSafeUnits();
+  const list = section === 'quick' ? getQuickFoundationLessons() : (units[section] || []);
+  const lesson = list.find(u => u.id === lessonId);
+  if (!lesson || !lesson.questions || !lesson.questions.length) {
+    showToast('لا توجد أسئلة متاحة لهذا الدرس.');
+    return;
+  }
+
+  startRunner({
+    mode: 'lesson_quiz',
+    section: lesson.section,
+    sectionLabel: lesson.sectionLabel,
+    title: lesson.title,
+    lessonId: lesson.id,
+    questions: lesson.questions
+  });
+}
+
+function startMistakesReview(section) {
+  const list = state.mistakes[section] || [];
+  if (!list.length) {
+    showToast('لا توجد أخطاء محفوظة في هذا القسم.');
+    return;
+  }
+
+  const labelMap = { grammar: 'القرامر', reading: 'الريدنق', listening: 'الاستماع' };
+  startRunner({
+    mode: 'mistakes_review',
+    section,
+    sectionLabel: labelMap[section] || 'بنك الأخطاء',
+    title: `مراجعة أخطاء ${labelMap[section] || ''}`,
+    lessonId: null,
+    questions: list.map(m => ({ ...m }))
+  });
+}
+
+function startRunner(config) {
+  runnerSession = {
+    mode: config.mode,
+    section: config.section,
+    sectionLabel: config.sectionLabel,
+    title: config.title,
+    lessonId: config.lessonId,
+    questions: config.questions,
+    currentIndex: 0,
+    answers: {},
+    finished: false
+  };
+
+  const mainApp = document.getElementById('mainApp');
+  const quizView = document.getElementById('quizRunnerView');
+  if (mainApp) mainApp.classList.add('hidden');
+  if (quizView) quizView.classList.remove('hidden');
+
+  startRunnerTimer();
+  renderRunnerQuestion();
+  resetScrollToTop();
+}
+
+function renderRunnerQuestion() {
+  if (!runnerSession) return;
+  const { questions, currentIndex, sectionLabel, title } = runnerSession;
+  const q = questions[currentIndex];
+  const total = questions.length;
+  const chosenIndex = runnerSession.answers[q.id];
+  const hasAnswered = chosenIndex !== undefined;
+  const isCorrect = hasAnswered && chosenIndex === q.correctIndex;
+
+  const badgeEl = document.getElementById('runnerSectionBadge');
+  const titleEl = document.getElementById('runnerQuizTitle');
+  const counterEl = document.getElementById('runnerCounterText');
+  const progBar = document.getElementById('runnerProgressBar');
+
+  if (badgeEl) badgeEl.textContent = sectionLabel;
+  if (titleEl) titleEl.textContent = title;
+  if (counterEl && !counterEl.querySelector('#runnerElapsedTimer')) {
+    counterEl.innerHTML = `
+      <span>السؤال ${currentIndex + 1} من ${total}</span>
+      <span class="mx-1.5 opacity-40">•</span>
+      <span id="runnerElapsedTimer" class="font-en font-bold" style="color: var(--accent-text);">00:00</span>
+    `;
+    updateRunnerElapsedUi();
+  } else {
+    const firstSpan = counterEl?.querySelector('span');
+    if (firstSpan) firstSpan.textContent = `السؤال ${currentIndex + 1} من ${total}`;
+  }
+  if (progBar) progBar.style.width = `${Math.round(((currentIndex + 1) / total) * 100)}%`;
+
+  const letters = ['A', 'B', 'C', 'D'];
+  const stage = document.getElementById('runnerQuestionStage');
+  if (!stage) return;
+
+  stage.innerHTML = `
+    <div class="space-y-2">
+      ${q.source ? `<div class="text-xs font-semibold" style="color: var(--text-muted);">المصدر: ${escapeHtml(q.source)}</div>` : ''}
+      <div class="font-en text-base sm:text-lg font-bold leading-relaxed">${escapeHtml(q.prompt)}</div>
+    </div>
+
+    <div class="space-y-2.5">
+      ${q.options.map((opt, idx) => {
+        let optStyle = '';
+        let optClass = 'subtle-box hover:opacity-95';
+        let statusTag = '';
+
+        if (hasAnswered) {
+          if (idx === q.correctIndex) {
+            optStyle = 'border-color: rgba(16, 185, 129, 0.55); background-color: rgba(16, 185, 129, 0.14);';
+            statusTag = '<span class="text-xs font-bold text-emerald-300">الإجابة الصحيحة ✓</span>';
+          } else if (idx === chosenIndex) {
+            optStyle = 'border-color: rgba(244, 63, 94, 0.55); background-color: rgba(244, 63, 94, 0.14);';
+            statusTag = '<span class="text-xs font-bold text-rose-300">اختيارك ✕</span>';
+          } else {
+            optStyle = 'opacity: 0.55;';
+          }
+        }
+
+        return `
+          <button
+            type="button"
+            ${hasAnswered ? 'disabled' : `onclick="selectRunnerOption(${idx})"`}
+            style="${optStyle}"
+            class="w-full p-3.5 sm:p-4 rounded-xl text-right flex items-center justify-between gap-3 transition cursor-pointer disabled:cursor-default ${optClass}"
+          >
+            <div class="flex items-center gap-3 min-w-0">
+              <span class="font-en w-7 h-7 rounded-lg elevated-box text-xs font-bold flex items-center justify-center shrink-0">
+                ${letters[idx] || idx + 1}
+              </span>
+              <span class="font-en text-sm sm:text-base break-words">${escapeHtml(opt)}</span>
+            </div>
+            <div class="shrink-0">${statusTag}</div>
+          </button>
+        `;
+      }).join('')}
+    </div>
+
+    ${hasAnswered ? `
+      <div class="rounded-xl p-4 space-y-1.5 border ${isCorrect ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-200' : 'border-rose-500/35 bg-rose-500/10 text-rose-200'}">
+        <div class="text-xs font-bold">
+          ${isCorrect ? 'إجابة صحيحة — أحسنت!' : 'إجابة غير صحيحة — تم حفظ السؤال تلقائياً في بنك الأخطاء'}
+        </div>
+        <p class="text-xs sm:text-sm leading-relaxed">${escapeHtml(q.explanation)}</p>
+      </div>
+    ` : ''}
+  `;
+
+  const prevBtn = document.getElementById('runnerPrevBtn');
+  const nextBtn = document.getElementById('runnerNextBtn');
+  if (prevBtn) prevBtn.disabled = currentIndex === 0;
+  if (nextBtn) {
+    nextBtn.disabled = !hasAnswered;
+    nextBtn.textContent = currentIndex === total - 1 ? 'إنهاء الكويز وعرض التقرير' : 'السؤال التالي';
+  }
+}
+
+function selectRunnerOption(optionIdx) {
+  if (!runnerSession) return;
+  const q = runnerSession.questions[runnerSession.currentIndex];
+  if (runnerSession.answers[q.id] !== undefined) return;
+
+  runnerSession.answers[q.id] = optionIdx;
+  const isCorrect = optionIdx === q.correctIndex;
+
+  if (!isCorrect) {
+    addQuestionToMistakes(runnerSession.section, q, optionIdx);
+  } else if (runnerSession.mode === 'mistakes_review') {
+    removeQuestionFromMistakes(runnerSession.section, q.id);
+  }
+
+  saveState();
+  renderRunnerQuestion();
+}
+
+function runnerPrevQuestion() {
+  if (!runnerSession || runnerSession.currentIndex <= 0) return;
+  runnerSession.currentIndex -= 1;
+  renderRunnerQuestion();
+}
+
+function runnerNextQuestion() {
+  if (!runnerSession) return;
+  const q = runnerSession.questions[runnerSession.currentIndex];
+  if (runnerSession.answers[q.id] === undefined) return;
+
+  if (runnerSession.currentIndex < runnerSession.questions.length - 1) {
+    runnerSession.currentIndex += 1;
+    renderRunnerQuestion();
+  } else {
+    finishRunnerQuiz();
+  }
+}
+
+function finishRunnerQuiz() {
+  if (!runnerSession) return;
+  stopRunnerTimer();
+  const elapsed = runnerElapsedSeconds;
+  const completedSession = { ...runnerSession };
+
+  if (completedSession.mode === 'lesson_quiz' && completedSession.lessonId) {
+    if (!state.completedQuizzes.includes(completedSession.lessonId)) {
+      state.completedQuizzes.push(completedSession.lessonId);
+    }
+
+    const correct = completedSession.questions.reduce((acc, q) => {
+      return acc + (completedSession.answers?.[q.id] === q.correctIndex ? 1 : 0);
+    }, 0);
+
+    if (correct === completedSession.questions.length && !state.completedLessons.includes(completedSession.lessonId)) {
+      state.completedLessons.push(completedSession.lessonId);
+    }
+  }
+
+  saveState();
+  exitRunnerToPlatform(false);
+  openQuizReportModal(completedSession, elapsed);
+}
+
+function exitRunnerToPlatform(shouldRerender = true) {
+  stopRunnerTimer();
+  runnerSession = null;
+
+  const quizView = document.getElementById('quizRunnerView');
+  const mainApp = document.getElementById('mainApp');
+  if (quizView) quizView.classList.add('hidden');
+  if (mainApp) mainApp.classList.remove('hidden');
+
+  if (shouldRerender) {
+    renderAll();
+  }
+  resetScrollToTop();
+}
+
+/* =====================================================================
+   بنك الأخطاء
+===================================================================== */
+function addQuestionToMistakes(section, questionObj, userChoiceIdx) {
+  const sec = ['grammar', 'reading', 'listening'].includes(section) ? section : 'grammar';
+  if (!state.mistakes[sec]) state.mistakes[sec] = [];
+
+  const existingIdx = state.mistakes[sec].findIndex(m => m.id === questionObj.id);
+  const entry = {
+    ...questionObj,
+    lastWrongIndex: userChoiceIdx,
+    savedAt: new Date().toLocaleDateString('ar-SA')
+  };
+
+  if (existingIdx !== -1) {
+    state.mistakes[sec][existingIdx] = entry;
+  } else {
+    state.mistakes[sec].unshift(entry);
+  }
+}
+
+function removeQuestionFromMistakes(section, questionId) {
+  const sec = ['grammar', 'reading', 'listening'].includes(section) ? section : 'grammar';
+  if (!Array.isArray(state.mistakes[sec])) return;
+  state.mistakes[sec] = state.mistakes[sec].filter(m => m.id !== questionId);
+}
+
+function switchMistakeTab(tab) {
+  activeMistakeTab = tab;
+  renderMistakesSection();
+}
+
+function clearMistakeItem(section, questionId) {
+  removeQuestionFromMistakes(section, questionId);
+  saveState();
+  renderMistakesSection();
+  showToast('تمت إزالة السؤال من بنك الأخطاء.');
+}
+
+function renderMistakesSection() {
+  const counts = {
+    grammar: (state.mistakes.grammar || []).length,
+    reading: (state.mistakes.reading || []).length,
+    listening: (state.mistakes.listening || []).length
+  };
+
+  const cg = document.getElementById('mistakeCountGrammar');
+  const cr = document.getElementById('mistakeCountReading');
+  const cl = document.getElementById('mistakeCountListening');
+  if (cg) cg.textContent = counts.grammar;
+  if (cr) cr.textContent = counts.reading;
+  if (cl) cl.textContent = counts.listening;
+
+  document.querySelectorAll('.mistake-tab-btn').forEach(btn => {
+    const active = btn.dataset.mistakeTab === activeMistakeTab;
+    btn.className = `mistake-tab-btn py-2.5 px-3 rounded-xl text-xs sm:text-sm font-semibold cursor-pointer transition text-center ${active ? 'accent-btn' : 'subtle-box'}`;
+  });
+
+  const list = state.mistakes[activeMistakeTab] || [];
+  const reviewBtn = document.getElementById('reviewMistakesBtn');
+  if (reviewBtn) {
+    reviewBtn.disabled = list.length === 0;
+    reviewBtn.onclick = () => startMistakesReview(activeMistakeTab);
+  }
+
+  const container = document.getElementById('mistakesList');
+  if (!container) return;
+
+  if (!list.length) {
+    container.innerHTML = `
+      <div class="surface-card rounded-2xl p-8 text-center space-y-2">
+        <div class="text-base font-bold">لا توجد أخطاء محفوظة في هذا القسم</div>
+        <p class="text-xs" style="color: var(--text-muted);">أي سؤال تخطئ فيه داخل الاختبارات سيُضاف هنا تلقائياً لمراجعته.</p>
+      </div>
+    `;
+    return;
+  }
+
+  container.innerHTML = list.map(m => {
+    const correctText = m.options?.[m.correctIndex] || '';
+    const wrongText = m.lastWrongIndex !== undefined ? (m.options?.[m.lastWrongIndex] || '') : '';
+    return `
+      <div class="surface-card rounded-2xl p-5 space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div class="flex items-center gap-2">
+            <span class="accent-badge text-[11px] font-semibold px-2.5 py-0.5 rounded-full">${escapeHtml(m.source || 'اختبار')}</span>
+            ${m.savedAt ? `<span class="text-xs" style="color: var(--text-muted);">${escapeHtml(m.savedAt)}</span>` : ''}
+          </div>
+          <button
+            type="button"
+            onclick="clearMistakeItem('${activeMistakeTab}', '${m.id}')"
+            class="text-xs text-rose-400 hover:underline cursor-pointer"
+          >
+            إزالة من البنك
+          </button>
+        </div>
+
+        <div class="font-en text-sm sm:text-base font-bold leading-relaxed">${escapeHtml(m.prompt)}</div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+          ${wrongText ? `
+            <div class="rounded-xl p-3 border border-rose-500/35 bg-rose-500/10 text-rose-200">
+              <div class="font-bold mb-1">اختيارك السابق:</div>
+              <div class="font-en">${escapeHtml(wrongText)}</div>
+            </div>
+          ` : ''}
+          <div class="rounded-xl p-3 border border-emerald-500/35 bg-emerald-500/10 text-emerald-200">
+            <div class="font-bold mb-1">الإجابة الصحيحة:</div>
+            <div class="font-en">${escapeHtml(correctText)}</div>
+          </div>
+        </div>
+
+        <p class="text-xs leading-relaxed" style="color: var(--text-secondary);">${escapeHtml(m.explanation || '')}</p>
       </div>
     `;
   }).join('');
@@ -5242,967 +6143,219 @@ function renderLinksSection() {
 }
 
 /* =====================================================================
-   أزرار مباشرة تحت صورة الملف الشخصي لتغيير الصورة أو حذفها + حفظ سحابي
+   الصفحة الشخصية وصورة الحساب والإعدادات
 ===================================================================== */
-const AVATAR_STORE_KEY = 'step_user_avatar_direct_v1';
-
-function readDirectAvatar() {
-  if (typeof state !== 'undefined' && state && state.profile && typeof state.profile.avatar === 'string' && state.profile.avatar) {
-    return state.profile.avatar;
-  }
-  try {
-    return localStorage.getItem(AVATAR_STORE_KEY) || '';
-  } catch {
-    return '';
-  }
-}
-
-function writeDirectAvatar(dataUrl) {
-  if (typeof state !== 'undefined') {
-    state.profile = {
-      ...(state.profile || {}),
-      avatar: dataUrl || ''
-    };
-  }
-  try {
-    if (dataUrl) {
-      localStorage.setItem(AVATAR_STORE_KEY, dataUrl);
-    } else {
-      localStorage.removeItem(AVATAR_STORE_KEY);
-    }
-  } catch {}
-  if (typeof saveState === 'function') {
-    saveState();
-  }
-}
-
 function syncAllUserAvatarsEverywhere() {
-  const avatarData = readDirectAvatar();
-  const initialChar = (
-    (typeof state !== 'undefined' && state && state.profile && state.profile.name) ||
-    document.getElementById('profileDisplayName')?.textContent ||
-    'م'
-  ).trim().charAt(0).toUpperCase() || 'م';
+  const avatarData = state.profile?.avatar || '';
+  const initialChar = ((state.profile?.name || '').trim() || 'ح').charAt(0);
 
-  document.querySelectorAll('[data-user-avatar-img]').forEach(img => {
+  ['sidebarAvatarBox', 'profileAvatarPreview'].forEach(boxId => {
+    const box = document.getElementById(boxId);
+    if (!box) return;
     if (avatarData) {
-      img.src = avatarData;
-      img.classList.remove('hidden');
-      img.style.display = 'block';
+      box.innerHTML = `<img src="${avatarData}" alt="صورة الحساب" class="w-full h-full object-cover" />`;
     } else {
-      img.removeAttribute('src');
-      img.classList.add('hidden');
-      img.style.display = 'none';
+      box.textContent = initialChar;
     }
   });
-
-  document.querySelectorAll('[data-user-avatar-fallback]').forEach(el => {
-    el.textContent = initialChar;
-    el.classList.toggle('hidden', Boolean(avatarData));
-    el.style.display = avatarData ? 'none' : 'flex';
-  });
-
-  document.querySelectorAll('[data-topbar-user-name]').forEach(el => {
-    const cleanName = (state.profile?.name || '').trim();
-    if (cleanName) {
-      el.textContent = cleanName;
-    }
-  });
-
-  const delBtn = document.getElementById('directDeleteAvatarBtn');
-  if (delBtn) {
-    delBtn.classList.toggle('hidden', !avatarData);
-    delBtn.style.display = avatarData ? 'inline-flex' : 'none';
-  }
 }
 
-function ensureDirectAvatarInput() {
-  let input = document.getElementById('directAvatarFileInput');
-  if (!input) {
-    input = document.createElement('input');
-    input.type = 'file';
-    input.id = 'directAvatarFileInput';
-    input.accept = 'image/*';
-    input.style.display = 'none';
-
-    input.addEventListener('change', (e) => {
-      const file = e.target.files && e.target.files[0];
-      if (!file) return;
-
-      if (!file.type || !file.type.startsWith('image/')) {
-        showToast('اختر ملف صورة صالح.');
-        e.target.value = '';
-        return;
-      }
-
-      const maxBytes = 3 * 1024 * 1024;
-      if (file.size > maxBytes) {
-        showToast('حجم الصورة كبير؛ اختر صورة أقل من 3 ميجابايت.');
-        e.target.value = '';
-        return;
-      }
-
-      const reader = new FileReader();
-      reader.onload = () => {
-        const result = typeof reader.result === 'string' ? reader.result : '';
-        if (!result) return;
-        writeDirectAvatar(result);
-        syncAllUserAvatarsEverywhere();
-        showToast('تم تحديث صورة الحساب.');
-      };
-      reader.readAsDataURL(file);
-      e.target.value = '';
-    });
-
-    document.body.appendChild(input);
-  }
-  return input;
-}
-
-function mountButtonsUnderAvatar() {
-  const profileView = document.getElementById('view-profile');
-  if (!profileView) return;
-
-  profileView.querySelectorAll('label[for="profileAvatarUpload"], button[onclick*="resetCustomAvatar"], button[onclick*="pickPresetAvatar"]').forEach(el => {
-    const wrapper = el.closest('.flex.flex-wrap') || el;
-    wrapper.remove();
-  });
-
-  const fileInput = ensureDirectAvatarInput();
-  const avatarImg = profileView.querySelector('[data-user-avatar-img]');
-  const avatarAnchor =
-    (avatarImg && avatarImg.closest('button, div')) ||
-    profileView.querySelector('.flex.items-center.gap-4 > div:first-child') ||
-    profileView.querySelector('.surface-card');
-
-  if (!avatarAnchor) return;
-
-  let bar = document.getElementById('directAvatarButtonsBar');
-  if (!bar) {
-    bar = document.createElement('div');
-    bar.id = 'directAvatarButtonsBar';
-    bar.className = 'flex flex-wrap items-center gap-2 mt-2';
-
-    const changeBtn = document.createElement('button');
-    changeBtn.type = 'button';
-    changeBtn.id = 'directChangeAvatarBtn';
-    changeBtn.textContent = 'تغيير الصورة';
-    changeBtn.className = 'elevated-box px-3 py-1.5 rounded-xl text-xs font-semibold cursor-pointer hover:opacity-90 transition';
-    changeBtn.addEventListener('click', (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      fileInput.click();
-    });
-
-    const deleteBtn = document.createElement('button');
-    deleteBtn.type = 'button';
-    deleteBtn.id = 'directDeleteAvatarBtn';
-    deleteBtn.textContent = 'حذف الصورة';
-    deleteBtn.className = 'px-3 py-1.5 rounded-xl text-xs font-semibold cursor-pointer border border-rose-500/40 text-rose-400 hover:bg-rose-500/10 transition hidden';
-    deleteBtn.addEventListener('click', (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      writeDirectAvatar('');
-      syncAllUserAvatarsEverywhere();
-      showToast('تم حذف الصورة.');
-    });
-
-    bar.appendChild(changeBtn);
-    bar.appendChild(deleteBtn);
-
-    if (avatarAnchor.parentElement && avatarAnchor.parentElement.classList.contains('flex-col')) {
-      avatarAnchor.insertAdjacentElement('afterend', bar);
-    } else if (avatarAnchor.parentNode) {
-      const stackWrapper = document.createElement('div');
-      stackWrapper.className = 'flex flex-col items-center shrink-0';
-      avatarAnchor.parentNode.insertBefore(stackWrapper, avatarAnchor);
-      stackWrapper.appendChild(avatarAnchor);
-      stackWrapper.appendChild(bar);
-    }
-  }
-
-  const current = readDirectAvatar();
-  if (current && state && state.profile && !state.profile.avatar) {
-    state.profile.avatar = current;
-  }
-  syncAllUserAvatarsEverywhere();
-}
-
-/* =====================================================================
-   الصفحة الشخصية
-===================================================================== */
-function renderProfileSection() {
-  mountButtonsUnderAvatar();
-  hideManualSyncButtons();
-
-  const nameEl = document.getElementById('profileDisplayName');
-  const accBadgeEl = document.getElementById('profileAccountTypeBadge');
-  const lessonsEl = document.getElementById('profileCompletedLessonsCount');
-  const quizzesEl = document.getElementById('profileCompletedQuizzesCount');
-  const mistakesEl = document.getElementById('profileMistakesCount');
-
-  if (nameEl) nameEl.textContent = (state.profile?.name || '').trim() || 'بطل ستيب';
-  if (accBadgeEl) {
-    accBadgeEl.textContent = currentUser ? (currentUser.email || 'حساب متصل') : 'وضع الزائر';
-  }
-  if (lessonsEl) lessonsEl.textContent = state.completedLessons.length;
-  if (quizzesEl) quizzesEl.textContent = state.completedQuizzes.length;
-  if (mistakesEl) {
-    mistakesEl.textContent =
-      (state.mistakes.grammar?.length || 0) +
-      (state.mistakes.reading?.length || 0) +
-      (state.mistakes.listening?.length || 0);
-  }
-
-  const pName = document.getElementById('profileNameInput');
-  const pDate = document.getElementById('profileExamDateInput');
-  const pPlan = document.getElementById('profilePlanSelect');
-
-  if (pName && document.activeElement !== pName) pName.value = state.profile.name || '';
-  if (pDate && document.activeElement !== pDate) pDate.value = state.profile.examDate || '';
-  if (pPlan && document.activeElement !== pPlan) pPlan.value = state.profile.plan || 'month';
-}
-
-/* =====================================================================
-   صفحة الاختبار المستقلة + نافذة التقرير بعد الكويز
-===================================================================== */
-function openLessonQuiz(section, lessonId) {
-  const units = getSafeUnits();
-  const pool = section === 'quick' ? getQuickFoundationLessons() : (units[section] || []);
-  const lesson = pool.find(u => u.id === lessonId);
-  if (!lesson || !Array.isArray(lesson.questions) || !lesson.questions.length) {
-    showToast('لا توجد أسئلة مضافة لهذا الدرس بعد.');
+function handleAvatarUpload(e) {
+  const file = e?.target?.files?.[0];
+  if (!file) return;
+  if (file.size > 2 * 1024 * 1024) {
+    showToast('حجم الصورة كبير؛ اختر صورة أصغر من 2 ميجابايت.');
     return;
   }
-  startRunner({
-    mode: 'lesson',
-    section,
-    sectionLabel: lesson.sectionLabel,
-    title: `اختبار: ${lesson.title}`,
-    lessonId: lesson.id,
-    questions: lesson.questions
-  });
-}
-
-function launchMistakeSectionQuiz() {
-  const list = state.mistakes[activeMistakeTab] || [];
-  if (!list.length) {
-    showToast('لا توجد أخطاء مسجلة في هذا القسم حالياً.');
-    return;
-  }
-  const labels = {
-    grammar: 'بنك أخطاء القرامر',
-    reading: 'بنك أخطاء الريدنق',
-    listening: 'بنك أخطاء الاستماع'
-  };
-  startRunner({
-    mode: 'mistake_drill',
-    section: activeMistakeTab,
-    sectionLabel: labels[activeMistakeTab],
-    title: `تدريب مكثف — ${labels[activeMistakeTab]}`,
-    lessonId: null,
-    questions: list
-  });
-}
-
-function startRunner(sessionConfig) {
-  runnerSession = {
-    ...sessionConfig,
-    currentIndex: 0,
-    answers: {}
-  };
-  runnerElapsedSeconds = 0;
-
-  const modal = document.getElementById('quizRunnerModal');
-  if (modal) modal.classList.remove('hidden');
-  renderRunner();
-  startRunnerTimer();
-}
-
-function finishRunnerWithReport() {
-  stopRunnerTimer();
-  const snapshotSession = runnerSession
-    ? {
-        ...runnerSession,
-        answers: { ...(runnerSession.answers || {}) }
-      }
-    : null;
-  const finalSeconds = runnerElapsedSeconds;
-
-  runnerSession = null;
-  const modal = document.getElementById('quizRunnerModal');
-  if (modal) modal.classList.add('hidden');
-
-  if (snapshotSession) {
-    openQuizReportModal(snapshotSession, finalSeconds);
-  } else {
-    renderAll();
-  }
-}
-
-function closeQuizRunner() {
-  stopRunnerTimer();
-  runnerSession = null;
-  const modal = document.getElementById('quizRunnerModal');
-  if (modal) modal.classList.add('hidden');
-  renderAll();
-}
-
-function startRunnerTimer() {
-  stopRunnerTimer();
-  updateTimerText();
-  runnerTimerInterval = setInterval(() => {
-    runnerElapsedSeconds += 1;
-    updateTimerText();
-  }, 1000);
-}
-
-function stopRunnerTimer() {
-  if (runnerTimerInterval) {
-    clearInterval(runnerTimerInterval);
-    runnerTimerInterval = null;
-  }
-}
-
-function updateTimerText() {
-  const mins = String(Math.floor(runnerElapsedSeconds / 60)).padStart(2, '0');
-  const secs = String(runnerElapsedSeconds % 60).padStart(2, '0');
-  const el = document.getElementById('runnerTimer');
-  if (el) el.textContent = `${mins}:${secs}`;
-}
-
-function renderRunner() {
-  if (!runnerSession) return;
-  const q = runnerSession.questions[runnerSession.currentIndex];
-  if (!q) return;
-
-  const secBadge = document.getElementById('runnerSectionBadge');
-  const titleEl = document.getElementById('runnerTitle');
-  const progEl = document.getElementById('runnerProgressLabel');
-  if (secBadge) secBadge.textContent = runnerSession.sectionLabel;
-  if (titleEl) titleEl.textContent = runnerSession.title;
-  if (progEl) progEl.textContent = `سؤال ${runnerSession.currentIndex + 1} من ${runnerSession.questions.length}`;
-
-  const chosenIdx = runnerSession.answers[q.id];
-  const hasAnswered = typeof chosenIdx === 'number';
-  const isCorrect = hasAnswered && chosenIdx === q.correctIndex;
-
-  const body = document.getElementById('runnerBody');
-  if (body) {
-    body.innerHTML = `
-      <p class="font-en text-base sm:text-xl font-semibold leading-relaxed">${escapeHtml(q.prompt)}</p>
-
-      <div class="space-y-3">
-        ${q.options.map((opt, idx) => {
-          let cls = 'subtle-box hover:opacity-95 cursor-pointer';
-          if (hasAnswered) {
-            if (idx === q.correctIndex) {
-              cls = 'border border-emerald-400/50 bg-emerald-500/15 text-emerald-200 font-semibold';
-            } else if (idx === chosenIdx && idx !== q.correctIndex) {
-              cls = 'border border-rose-500/50 bg-rose-500/15 text-rose-200';
-            } else {
-              cls = 'subtle-box opacity-60';
-            }
-          }
-          return `
-            <button
-              type="button"
-              ${hasAnswered ? 'disabled' : `onclick="answerRunnerQuestion(${idx})"`}
-              class="w-full p-4 rounded-xl text-left font-en text-sm sm:text-base transition flex items-center justify-between gap-3 ${cls}"
-            >
-              <span>${escapeHtml(opt)}</span>
-              ${hasAnswered && idx === q.correctIndex ? '<span class="text-emerald-300 font-bold text-xs">✓ الإجابة الصحيحة</span>' : ''}
-              ${hasAnswered && idx === chosenIdx && idx !== q.correctIndex ? '<span class="text-rose-300 font-bold text-xs">✕ اختيارك</span>' : ''}
-            </button>
-          `;
-        }).join('')}
-      </div>
-
-      ${hasAnswered ? `
-        <div class="rounded-xl p-4 space-y-1.5 border ${isCorrect ? 'border-emerald-400/35 bg-emerald-500/10' : 'border-amber-400/35 bg-amber-500/10'}">
-          <div class="text-xs font-bold ${isCorrect ? 'text-emerald-300' : 'text-amber-300'}">
-            ${isCorrect ? 'إجابة صحيحة — تمت إزالة السؤال من الأخطاء إن كان مسجلاً' : 'إجابة غير صحيحة — تم حفظ السؤال تلقائياً في بنك الأخطاء'}
-          </div>
-          <p class="text-sm leading-relaxed" style="color: var(--text-secondary);">${escapeHtml(q.explanation)}</p>
-        </div>
-      ` : ''}
-    `;
-  }
-
-  const prevBtn = document.getElementById('runnerPrevBtn');
-  const nextBtn = document.getElementById('runnerNextBtn');
-  if (prevBtn) prevBtn.disabled = runnerSession.currentIndex === 0;
-
-  if (nextBtn) {
-    const isLast = runnerSession.currentIndex === runnerSession.questions.length - 1;
-    nextBtn.textContent = isLast ? 'إنهاء وعرض التقرير' : 'السؤال التالي ←';
-    nextBtn.disabled = !hasAnswered;
-  }
-
-  applySectionFade();
-}
-
-function answerRunnerQuestion(optionIndex) {
-  if (!runnerSession) return;
-  const q = runnerSession.questions[runnerSession.currentIndex];
-  if (!q) return;
-
-  runnerSession.answers[q.id] = optionIndex;
-  const isCorrect = optionIndex === q.correctIndex;
-  const targetBucket = q.section || runnerSession.section;
-
-  if (!isCorrect) {
-    recordMistakeItem(targetBucket, q, optionIndex);
-  } else {
-    removeMistakeItem(targetBucket, q.id);
-  }
-
-  if (runnerSession.mode === 'lesson' && runnerSession.lessonId) {
-    const allAnswered = runnerSession.questions.every(item => typeof runnerSession.answers[item.id] === 'number');
-    if (allAnswered && !state.completedQuizzes.includes(runnerSession.lessonId)) {
-      state.completedQuizzes.push(runnerSession.lessonId);
-      if (!state.completedLessons.includes(runnerSession.lessonId)) {
-        state.completedLessons.push(runnerSession.lessonId);
-      }
-      saveState();
-    }
-  }
-
-  renderRunner();
-}
-
-function nextRunnerStep() {
-  if (!runnerSession) return;
-  if (runnerSession.currentIndex < runnerSession.questions.length - 1) {
-    runnerSession.currentIndex += 1;
-    renderRunner();
-  } else {
-    finishRunnerWithReport();
-  }
-}
-
-function prevRunnerStep() {
-  if (!runnerSession) return;
-  if (runnerSession.currentIndex > 0) {
-    runnerSession.currentIndex -= 1;
-    renderRunner();
-  }
-}
-
-/* =====================================================================
-   بنك الأخطاء التلقائي
-===================================================================== */
-function recordMistakeItem(section, questionObj, userChosenIndex) {
-  if (!state.mistakes[section]) state.mistakes[section] = [];
-  const list = state.mistakes[section];
-  const existingIdx = list.findIndex(m => m.id === questionObj.id);
-  const entry = {
-    id: questionObj.id,
-    section,
-    source: questionObj.source || '',
-    prompt: questionObj.prompt,
-    options: questionObj.options,
-    correctIndex: questionObj.correctIndex,
-    lastWrongIndex: userChosenIndex,
-    explanation: questionObj.explanation,
-    wrongCount: existingIdx === -1 ? 1 : (list[existingIdx].wrongCount || 1) + 1
-  };
-  if (existingIdx === -1) {
-    list.unshift(entry);
-  } else {
-    list[existingIdx] = entry;
-  }
-  saveState();
-}
-
-function removeMistakeItem(section, questionId) {
-  if (!state.mistakes[section]) return;
-  const before = state.mistakes[section].length;
-  state.mistakes[section] = state.mistakes[section].filter(m => m.id !== questionId);
-  if (state.mistakes[section].length !== before) {
+  const reader = new FileReader();
+  reader.onload = () => {
+    state.profile.avatar = String(reader.result || '');
     saveState();
-  }
+    syncAllUserAvatarsEverywhere();
+    showToast('تم تحديث صورة الحساب.');
+  };
+  reader.readAsDataURL(file);
 }
 
-function switchMistakeTab(tab) {
-  activeMistakeTab = tab;
-  renderMistakesSection();
-}
-
-function deleteMistake(section, questionId) {
-  removeMistakeItem(section, questionId);
-  renderMistakesSection();
-  showToast('تم حذف السؤال من بنك الأخطاء.');
-}
-
-function clearMistakeSection(section) {
-  state.mistakes[section] = [];
+function removeUserAvatar() {
+  state.profile.avatar = '';
   saveState();
-  renderMistakesSection();
-  showToast('تم تفريغ أخطاء هذا القسم.');
+  syncAllUserAvatarsEverywhere();
+  showToast('تمت إزالة الصورة.');
 }
 
-function renderMistakesSection() {
-  document.querySelectorAll('.mistake-tab-btn').forEach(btn => {
-    const tab = btn.dataset.mistakeTab;
-    const count = (state.mistakes[tab] || []).length;
-    const names = { grammar: 'القرامر', reading: 'الريدنق', listening: 'الاستماع' };
-    btn.textContent = `${names[tab]} (${count})`;
-    btn.className = `mistake-tab-btn py-2.5 px-3 rounded-xl text-xs sm:text-sm font-semibold cursor-pointer transition text-center ${tab === activeMistakeTab ? 'accent-btn' : 'subtle-box'}`;
-  });
+function renderProfileSection() {
+  const nameInp = document.getElementById('profileNameInput');
+  const dateInp = document.getElementById('profileExamDateInput');
+  const planSel = document.getElementById('profilePlanSelect');
 
-  const list = state.mistakes[activeMistakeTab] || [];
-  const container = document.getElementById('mistakesList');
-  if (!container) return;
+  if (nameInp) nameInp.value = state.profile.name || '';
+  if (dateInp) dateInp.value = state.profile.examDate || '';
+  if (planSel) planSel.value = state.profile.plan || 'month';
 
-  if (!list.length) {
-    container.innerHTML = `
-      <div class="surface-card rounded-2xl p-8 text-center space-y-1.5">
-        <div class="text-base font-bold">لا توجد أخطاء مسجلة في هذا القسم</div>
-        <p class="text-xs" style="color: var(--text-muted);">أي سؤال تخطئ فيه أثناء الاختبارات سيُضاف هنا تلقائياً لتراجعه وتتدرب عليه.</p>
-      </div>
-    `;
-    applySectionFade();
-    return;
+  const allLessons = getCoreCurriculumLessons();
+  const sLessons = document.getElementById('statLessonsDone');
+  const sQuizzes = document.getElementById('statQuizzesDone');
+  const sMistakes = document.getElementById('statMistakesTotal');
+  if (sLessons) sLessons.textContent = `${state.completedLessons.length} / ${allLessons.length}`;
+  if (sQuizzes) sQuizzes.textContent = `${state.completedQuizzes.length} / ${allLessons.length}`;
+  if (sMistakes) {
+    const mTotal = (state.mistakes.grammar?.length || 0) + (state.mistakes.reading?.length || 0) + (state.mistakes.listening?.length || 0);
+    sMistakes.textContent = String(mTotal);
   }
 
-  container.innerHTML = list.map(item => `
-    <div class="surface-card rounded-2xl p-5 space-y-3">
-      <div class="flex flex-wrap items-center justify-between gap-2">
-        <div class="flex flex-wrap items-center gap-2">
-          <span class="accent-badge text-xs font-semibold px-2.5 py-0.5 rounded-full">${escapeHtml(item.source || 'اختبار')}</span>
-          <span class="text-xs text-rose-400 font-semibold">تكرر الخطأ: ${item.wrongCount || 1}</span>
-        </div>
-        <button
-          type="button"
-          onclick="deleteMistake('${activeMistakeTab}', '${item.id}')"
-          class="text-xs text-rose-400 hover:underline cursor-pointer"
-        >
-          حذف من البنك
-        </button>
-      </div>
+  const progBox = document.getElementById('exportProgressBox');
+  if (progBox) {
+    progBox.value = buildExportProgressCode();
+  }
 
-      <p class="font-en text-sm sm:text-base font-semibold">${escapeHtml(item.prompt)}</p>
-
-      <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 font-en text-xs">
-        ${(item.options || []).map((opt, idx) => {
-          const isRight = idx === item.correctIndex;
-          const isUserWrong = idx === item.lastWrongIndex && idx !== item.correctIndex;
-          let style = 'subtle-box';
-          if (isRight) style = 'border border-emerald-400/45 bg-emerald-500/15 text-emerald-200 font-semibold';
-          else if (isUserWrong) style = 'border border-rose-500/45 bg-rose-500/15 text-rose-200';
-          return `<div class="p-2.5 rounded-lg ${style}">${escapeHtml(opt)} ${isRight ? '✓' : isUserWrong ? '✕' : ''}</div>`;
-        }).join('')}
-      </div>
-
-      <p class="text-xs leading-relaxed subtle-box p-3 rounded-lg" style="color: var(--text-secondary);">
-        ${escapeHtml(item.explanation)}
-      </p>
-    </div>
-  `).join('');
-
+  syncAllUserAvatarsEverywhere();
   applySectionFade();
 }
 
-/* =====================================================================
-   الإعدادات والمظهر والبيانات + التحقق عند إعادة الضبط
-===================================================================== */
-function renderSettingsUI() {
-  const darkActive = isDarkThemeActive();
-  const darkBtn = document.getElementById('themeDarkBtn');
-  const lightBtn = document.getElementById('themeLightBtn');
-  if (darkBtn) darkBtn.className = `flex-1 py-2.5 px-4 rounded-xl text-xs sm:text-sm font-semibold cursor-pointer transition ${darkActive ? 'accent-btn' : 'subtle-box'}`;
-  if (lightBtn) lightBtn.className = `flex-1 py-2.5 px-4 rounded-xl text-xs sm:text-sm font-semibold cursor-pointer transition ${!darkActive ? 'accent-btn' : 'subtle-box'}`;
+function buildExportProgressCode() {
+  const jsonStr = JSON.stringify(state);
+  const bytes = new TextEncoder().encode(jsonStr);
+  let bin = '';
+  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+  return `STEP-${btoa(bin)}`;
+}
 
-  const colorPicker = document.getElementById('accentColorPicker');
-  const hexInput = document.getElementById('accentHexInput');
-  const activeHex = state.appearance.accent || DEFAULT_ACCENT_COLOR;
-  if (colorPicker && document.activeElement !== colorPicker) colorPicker.value = activeHex;
-  if (hexInput && document.activeElement !== hexInput) hexInput.value = activeHex.toUpperCase();
+function copyExportProgress() {
+  const box = document.getElementById('exportProgressBox');
+  const code = buildExportProgressCode();
+  if (box) {
+    box.value = code;
+    box.select();
+  }
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(code).then(() => showToast('تم نسخ كود التقدم.')).catch(() => {
+      document.execCommand('copy');
+      showToast('تم نسخ كود التقدم.');
+    });
+  } else {
+    document.execCommand('copy');
+    showToast('تم نسخ كود التقدم.');
+  }
+}
+
+function renderSettingsUI() {
+  const isDark = isDarkThemeActive();
+  const darkBtn = document.getElementById('modeDarkBtn');
+  const lightBtn = document.getElementById('modeLightBtn');
+  if (darkBtn) darkBtn.className = `py-3 px-4 rounded-xl text-sm font-semibold cursor-pointer transition ${isDark ? 'accent-btn' : 'subtle-box'}`;
+  if (lightBtn) lightBtn.className = `py-3 px-4 rounded-xl text-sm font-semibold cursor-pointer transition ${!isDark ? 'accent-btn' : 'subtle-box'}`;
+
+  const picker = document.getElementById('accentColorPicker');
+  const label = document.getElementById('accentHexLabel');
+  const curAccent = state.appearance.accent || DEFAULT_ACCENT_COLOR;
+  if (picker && picker.value.toLowerCase() !== curAccent.toLowerCase()) {
+    picker.value = curAccent;
+  }
+  if (label) label.textContent = curAccent.toUpperCase();
 
   document.querySelectorAll('.accent-swatch-btn').forEach(btn => {
-    const c = (btn.dataset.color || '').toLowerCase();
-    const isSelected = c === activeHex.toLowerCase();
-    btn.style.outline = isSelected ? '2px solid var(--accent-text)' : 'none';
-    btn.style.outlineOffset = isSelected ? '2px' : '0';
+    const sw = (btn.dataset.swatch || '').toLowerCase();
+    btn.classList.toggle('swatch-selected', sw === curAccent.toLowerCase());
   });
 
-  const sDate = document.getElementById('settingsDateInput');
-  if (sDate && document.activeElement !== sDate) sDate.value = state.profile.examDate || '';
-
-  const sPlan = document.getElementById('settingsPlanSelect');
-  if (sPlan && document.activeElement !== sPlan) sPlan.value = state.profile.plan || 'month';
-
-  ensureChangePasswordUi();
-  hideManualSyncButtons();
-}
-
-function saveSettingsChanges() {
-  const sDate = document.getElementById('settingsDateInput');
-  const sPlan = document.getElementById('settingsPlanSelect');
-  const nextDate = (sDate?.value || '').trim();
-  const nextPlan = sPlan?.value || state.profile.plan || 'month';
-
-  if (nextDate) {
-    state.profile.examDate = nextDate;
-    syncAllExamDateInputs(nextDate);
-    refreshExamCountdownAndWidgets(nextDate);
-  }
-  if (nextPlan) {
-    state.profile.plan = nextPlan;
-    applyPlanToUnitsAndSections(nextPlan);
+  const settingsName = document.getElementById('settingsNameInput');
+  if (settingsName && document.activeElement !== settingsName) {
+    settingsName.value = state.profile.name || '';
   }
 
-  saveState();
-  renderAll();
-  showToast('تم حفظ الإعدادات وتحديث تاريخ الاختبار والخطط.');
+  const settingsDate = document.getElementById('settingsDateInput');
+  if (settingsDate && document.activeElement !== settingsDate) {
+    settingsDate.value = state.profile.examDate || '';
+  }
+
+  const resetCodeEl = document.getElementById('resetCodeDisplay');
+  if (resetCodeEl) resetCodeEl.textContent = currentResetCode;
 }
 
-function openResetModal() {
+function openResetProgressModal() {
   currentResetCode = generateVerificationCode();
-  const codeDisplay = document.getElementById('resetExpectedCode');
-  const input = document.getElementById('resetConfirmInput');
-  if (codeDisplay) codeDisplay.textContent = currentResetCode;
-  if (input) input.value = '';
-  const modal = document.getElementById('resetConfirmModal');
-  if (modal) modal.classList.remove('hidden');
+  const codeEl = document.getElementById('resetCodeDisplay');
+  const inpEl = document.getElementById('resetCodeInput');
+  if (codeEl) codeEl.textContent = currentResetCode;
+  if (inpEl) inpEl.value = '';
+  document.getElementById('resetModal')?.classList.remove('hidden');
 }
 
-function closeResetModal() {
-  const modal = document.getElementById('resetConfirmModal');
-  if (modal) modal.classList.add('hidden');
+function closeResetProgressModal() {
+  document.getElementById('resetModal')?.classList.add('hidden');
 }
 
-async function confirmFactoryReset() {
-  const input = document.getElementById('resetConfirmInput');
-  const typed = (input?.value || '').trim().toUpperCase();
-  if (typed !== currentResetCode) {
-    showToast('رمز التحقق غير مطابق؛ اكتب الرمز الظاهر تماماً.');
+function confirmResetProgress() {
+  const inp = (document.getElementById('resetCodeInput')?.value || '').trim().toUpperCase();
+  if (inp !== currentResetCode) {
+    showToast('رمز التأكيد غير صحيح.');
     return;
   }
 
-  const fresh = getDefaultState();
-  fresh.onboarded = true;
-  fresh.profile.name = state.profile.name || 'بطل ستيب';
-  fresh.profile.examDate = state.profile.examDate;
-  fresh.profile.plan = state.profile.plan;
-  fresh.appearance = { ...state.appearance };
-  state = fresh;
-  selectedCustomPlanDay = 1;
-  generatedPlanShareCode = '';
+  const keepName = state.profile.name;
+  const keepDate = state.profile.examDate;
+  const keepPlan = state.profile.plan;
+  const keepAppearance = { ...state.appearance };
+
+  state = getDefaultState();
+  state.onboarded = true;
+  state.profile.name = keepName;
+  state.profile.examDate = keepDate;
+  state.profile.plan = keepPlan;
+  state.appearance = keepAppearance;
 
   saveState();
-  if (currentUser && sbClient) {
-    try {
-      await saveProgressToCloud(state);
-    } catch {}
-  }
-
-  closeResetModal();
+  closeResetProgressModal();
   renderAll();
-  showToast('تمت إعادة ضبط التقدم والأخطاء بنجاح.');
+  showToast('تم تصفير التقدم بنجاح.');
+}
+
+function arrangeDashboardQuickActionButtons() {
+  const dash = document.getElementById('view-dashboard');
+  if (!dash) return;
+
+  dash.querySelectorAll('button').forEach(btn => {
+    const txt = (btn.textContent || '').trim();
+    if (txt === 'الانتقال للوحدات') {
+      btn.onclick = () => navigateTo('plan');
+    }
+  });
 }
 
 function renderAll() {
   ensureExtraViewsExist();
   ensureExtraNavButtonsExist();
   bindTopTitleToDashboard();
-  mountCleanFooterInsideContentArea();
-  renderDashboard();
-  renderPlanSection();
-  renderPlansSection();
-  renderMistakesSection();
-  renderMocksSection();
-  renderLinksSection();
-  renderProfileSection();
-  renderSettingsUI();
-  if (activeNav === 'hassani' && typeof window.renderHassaniModelsSection === 'function') {
+
+  const nameDisplay = (state.profile.name || '').trim() || 'بطل';
+  const sideName = document.getElementById('sidebarUserName');
+  const sidePlan = document.getElementById('sidebarPlanLabel');
+  if (sideName) sideName.textContent = nameDisplay;
+  if (sidePlan) {
+    sidePlan.textContent = state.customPlan?.active
+      ? (state.customPlan.title || 'خطتي المخصصة')
+      : getPlanDisplayName(state.profile.plan || 'month');
+  }
+
+  syncAllUserAvatarsEverywhere();
+  refreshExamCountdownAndWidgets(state.profile.examDate || '');
+
+  if (activeNav === 'dashboard') renderDashboard();
+  else if (activeNav === 'plan') renderPlanSection();
+  else if (activeNav === 'plans') renderPlansSection();
+  else if (activeNav === 'mistakes') renderMistakesSection();
+  else if (activeNav === 'mocks') renderMocksSection();
+  else if (activeNav === 'links') renderLinksSection();
+  else if (activeNav === 'profile') renderProfileSection();
+  else if (activeNav === 'settings') renderSettingsUI();
+  else if (activeNav === 'hassani' && typeof window.renderHassaniModelsSection === 'function') {
     window.renderHassaniModelsSection(false);
   }
-  syncAllUserAvatarsEverywhere();
-  applySectionFade();
-}
-
-/* =====================================================================
-   أزرار الوصول السريع في الصفحة الرئيسية (صف واحد ثابت بدون التفاف)
-===================================================================== */
-function arrangeDashboardQuickActionButtons() {
-  const dash = document.getElementById('view-dashboard');
-  if (!dash) return;
-
-  const isClickableAction = (el) => {
-    if (!el || !el.closest) return false;
-    if (el.closest('aside, nav, header, footer, #hatemBottomFooter, #todayTasksList')) return false;
-    if (el.matches('button, a[href], [role="button"]')) return true;
-    const cls = el.className || '';
-    return typeof cls === 'string' && cls.includes('cursor-pointer');
-  };
-
-  const getActionText = (el) => (el.textContent || '').replace(/\s+/g, ' ').trim();
-
-  const matchesAny = (txt, patterns) => patterns.some(p => txt.includes(p));
-
-  const quickActionPatterns = [
-    ['بدء', 'مذاكرة', 'المتابعة', 'استئناف', 'الخطة', 'الوحدات'],
-    ['نماذج', 'الحساني', 'التجميعات'],
-    ['اختبار', 'محاك', 'تدريب', 'الأخطاء']
-  ];
-
-  const allCandidates = Array.from(dash.querySelectorAll('*')).filter(isClickableAction);
-  const matchedButtons = [];
-  const usedEls = new Set();
-
-  quickActionPatterns.forEach(group => {
-    const found = allCandidates.find(el => {
-      if (usedEls.has(el)) return false;
-      const t = getActionText(el);
-      if (!t || t.length > 48) return false;
-      return matchesAny(t, group);
-    });
-    if (found) {
-      usedEls.add(found);
-      matchedButtons.push(found);
-    }
-  });
-
-  if (matchedButtons.length < 2) return;
-
-  const parents = matchedButtons.map(b => b.parentElement);
-  const commonParent = parents.every(p => p && p === parents[0])
-    ? parents[0]
-    : matchedButtons[0].parentElement;
-
-  if (!commonParent) return;
-
-  let rowContainer = dash.querySelector('#dashboardQuickActionsRow');
-  if (!rowContainer) {
-    rowContainer = document.createElement('div');
-    rowContainer.id = 'dashboardQuickActionsRow';
-    commonParent.insertBefore(rowContainer, matchedButtons[0]);
-  }
-
-  rowContainer.style.setProperty('display', 'grid', 'important');
-  rowContainer.style.setProperty('grid-template-columns', `repeat(${matchedButtons.length}, minmax(0, 1fr))`, 'important');
-  rowContainer.style.setProperty('gap', '10px', 'important');
-  rowContainer.style.setProperty('width', '100%', 'important');
-  rowContainer.style.setProperty('align-items', 'stretch', 'important');
-
-  matchedButtons.forEach((btn, idx) => {
-    rowContainer.appendChild(btn);
-
-    btn.classList.remove('w-full', 'flex-1', 'self-start', 'self-end');
-    btn.style.setProperty('width', '100%', 'important');
-    btn.style.setProperty('min-width', '0', 'important');
-    btn.style.setProperty('max-width', '100%', 'important');
-    btn.style.setProperty('margin', '0', 'important');
-    btn.style.setProperty('display', 'inline-flex', 'important');
-    btn.style.setProperty('align-items', 'center', 'important');
-    btn.style.setProperty('justify-content', 'center', 'important');
-    btn.style.setProperty('white-space', 'nowrap', 'important');
-    btn.style.setProperty('overflow', 'hidden', 'important');
-    btn.style.setProperty('text-overflow', 'ellipsis', 'important');
-    btn.style.setProperty('font-size', 'clamp(11px, 3vw, 14px)', 'important');
-    btn.style.setProperty('padding-inline', 'clamp(8px, 2.5vw, 16px)', 'important');
-
-    if (idx === 0) {
-      btn.classList.remove('subtle-box', 'elevated-box');
-      btn.classList.add('accent-btn');
-    } else {
-      btn.classList.remove('accent-btn');
-      btn.classList.add('subtle-box');
-    }
-  });
-}
-
-/* =====================================================================
-   تهيئة التطبيق وربط الأحداث
-===================================================================== */
-function bindEvents() {
-  ensureExtraViewsExist();
-  ensureExtraNavButtonsExist();
-  bindTopTitleToDashboard();
-  mountCleanFooterInsideContentArea();
-  mountButtonsUnderAvatar();
-  ensureUnfinishedQuizModal();
-  ensureQuizReportModal();
-
-  const onboardingForm = document.getElementById('onboardingForm');
-  if (onboardingForm) {
-    onboardingForm.addEventListener('submit', (e) => {
-      e.preventDefault();
-      const nameInput = document.getElementById('userNameInput');
-      const dateInput = document.getElementById('examDateInput');
-      const nameVal = (nameInput ? nameInput.value : '').trim();
-      const dateVal = (dateInput ? dateInput.value : '').trim();
-
-      if (!nameVal) {
-        showToast('اكتب اسمك أولاً.');
-        nameInput?.focus();
-        return;
-      }
-      if (!dateVal) {
-        showToast('اختر تاريخ اختبار ستيب أولاً.');
-        dateInput?.focus();
-        return;
-      }
-
-      forceAuthGateScreen = false;
-      state.profile.name = nameVal;
-      state.profile.examDate = dateVal;
-      state.onboarded = true;
-      applyPlanToUnitsAndSections(state.profile.plan || 'month');
-      saveState();
-      syncScreens();
-      showToast(`أهلاً بك يا ${nameVal}!`);
-    });
-  }
-
-  document.querySelectorAll('.ob-plan-btn').forEach(btn => {
-    btn.addEventListener('click', () => {
-      const plan = btn.dataset.plan;
-      state.profile.plan = plan;
-      applyPlanToUnitsAndSections(plan);
-      document.querySelectorAll('.ob-plan-btn').forEach(b => {
-        const sel = b.dataset.plan === plan;
-        b.className = `ob-plan-btn p-3.5 rounded-xl text-right cursor-pointer transition ${sel ? 'accent-btn' : 'subtle-box'}`;
-      });
-      applySectionFade();
-    });
-  });
-
-  const pName = document.getElementById('profileNameInput');
-  const pDate = document.getElementById('profileExamDateInput');
-  const pPlan = document.getElementById('profilePlanSelect');
-  const saveProfileBtn = document.getElementById('saveProfileBtn');
-
-  if (pDate) {
-    pDate.addEventListener('change', (e) => {
-      const val = (e.target.value || '').trim();
-      if (!val) return;
-      applyExamDateChange(val, { rerenderAll: false });
-      showToast('تم تحديث تاريخ الاختبار والعد التنازلي فوراً.');
-    });
-  }
-
-  if (saveProfileBtn) {
-    saveProfileBtn.addEventListener('click', () => {
-      const n = (pName ? pName.value : '').trim();
-      const d = (pDate ? pDate.value : '').trim();
-      const pl = pPlan ? pPlan.value : state.profile.plan;
-      if (!n) {
-        showToast('الاسم لا يمكن أن يكون فارغاً.');
-        return;
-      }
-      if (!d) {
-        showToast('اختر تاريخ الاختبار.');
-        return;
-      }
-      state.profile.name = n;
-      state.profile.examDate = d;
-      state.profile.plan = pl;
-      applyPlanToUnitsAndSections(pl);
-      saveState();
-      syncAllExamDateInputs(d);
-      refreshExamCountdownAndWidgets(d);
-      renderAll();
-      showToast('تم حفظ بياناتك وتحديث الخطة والعد التنازلي.');
-    });
-  }
-
-  document.querySelectorAll('.plan-tab-btn').forEach(btn => {
-    btn.addEventListener('click', () => switchPlanSection(btn.dataset.sectionTab));
-  });
-
-  document.querySelectorAll('.mistake-tab-btn').forEach(btn => {
-    btn.addEventListener('click', () => switchMistakeTab(btn.dataset.mistakeTab));
-  });
-
-  const clearSecBtn = document.getElementById('clearMistakeSectionBtn');
-  if (clearSecBtn) {
-    clearSecBtn.addEventListener('click', () => clearMistakeSection(activeMistakeTab));
-  }
-
-  const drillBtn = document.getElementById('startMistakeDrillBtn');
-  if (drillBtn) {
-    drillBtn.addEventListener('click', launchMistakeSectionQuiz);
-  }
-
-  const themeDarkBtn = document.getElementById('themeDarkBtn');
-  const themeLightBtn = document.getElementById('themeLightBtn');
-  if (themeDarkBtn) themeDarkBtn.addEventListener('click', () => setThemeMode('dark'));
-  if (themeLightBtn) themeLightBtn.addEventListener('click', () => setThemeMode('light'));
-
-  document.querySelectorAll('.accent-swatch-btn').forEach(btn => {
-    btn.addEventListener('click', () => setAccentColor(btn.dataset.color));
-  });
-
-  const colorPicker = document.getElementById('accentColorPicker');
-  const hexInput = document.getElementById('accentHexInput');
-  if (colorPicker) {
-    colorPicker.addEventListener('input', (e) => setAccentColor(e.target.value));
-  }
-  if (hexInput) {
-    hexInput.addEventListener('input', (e) => {
-      let val = e.target.value.trim();
-      if (val && !val.startsWith('#')) val = '#' + val;
-      if (/^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(val)) {
-        setAccentColor(val);
-      }
-    });
-  }
-
-  const sDate = document.getElementById('settingsDateInput');
-  const sPlan = document.getElementById('settingsPlanSelect');
-  if (sDate) {
-    sDate.addEventListener('change', (e) => {
-      const val = (e.target.value || '').trim();
-      if (!val) return;
-      applyExamDateChange(val, { rerenderAll: false });
-      showToast('تم تحديث تاريخ الاختبار والعد التنازلي فوراً.');
-    });
-  }
-  if (sPlan) {
-    sPlan.addEventListener('change', (e) => {
-      const val = e.target.value;
-      if (!val) return;
-      state.profile.plan = val;
-      applyPlanToUnitsAndSections(val);
-      saveState();
-      renderAll();
-      showToast(`تم تغيير الخطة إلى ${getPlanDisplayName(val)}.`);
-    });
-  }
-
-  const saveSettingsBtn = document.getElementById('saveSettingsBtn');
-  if (saveSettingsBtn) {
-    saveSettingsBtn.addEventListener('click', saveSettingsChanges);
-  }
-
-  const openResetBtn = document.getElementById('openResetModalBtn');
-  const cancelResetBtn = document.getElementById('cancelResetBtn');
-  const confirmResetBtn = document.getElementById('confirmResetBtn');
-  if (openResetBtn) openResetBtn.addEventListener('click', openResetModal);
-  if (cancelResetBtn) cancelResetBtn.addEventListener('click', closeResetModal);
-  if (confirmResetBtn) confirmResetBtn.addEventListener('click', confirmFactoryReset);
-
-  const runnerPrevBtn = document.getElementById('runnerPrevBtn');
-  const runnerNextBtn = document.getElementById('runnerNextBtn');
-  const runnerCloseBtn = document.getElementById('runnerCloseBtn');
-  if (runnerPrevBtn) runnerPrevBtn.addEventListener('click', prevRunnerStep);
-  if (runnerNextBtn) runnerNextBtn.addEventListener('click', nextRunnerStep);
-  if (runnerCloseBtn) runnerCloseBtn.addEventListener('click', closeQuizRunner);
-
-  const openMenuBtn = document.getElementById('openSidebarBtn');
-  const closeMenuBtn = document.getElementById('closeSidebarBtn');
-  const backdrop = document.getElementById('sidebarBackdrop');
-  if (openMenuBtn) openMenuBtn.addEventListener('click', openSidebar);
-  if (closeMenuBtn) closeMenuBtn.addEventListener('click', closeSidebar);
-  if (backdrop) backdrop.addEventListener('click', closeSidebar);
 }
 
 function escapeHtml(str) {
-  if (!str) return '';
-  return String(str)
+  return String(str ?? '')
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
@@ -6210,15 +6363,191 @@ function escapeHtml(str) {
     .replace(/'/g, '&#39;');
 }
 
-document.addEventListener('DOMContentLoaded', async () => {
-  if ('scrollRestoration' in history) {
-    history.scrollRestoration = 'manual';
+/* =====================================================================
+   ربط النماذج والأحداث عند تحميل الصفحة
+===================================================================== */
+document.addEventListener('DOMContentLoaded', () => {
+  // ربط أزرار القائمة الجانبية في الجوال
+  document.getElementById('mobileMenuBtn')?.addEventListener('click', (e) => {
+    e.preventDefault();
+    openSidebar();
+  });
+  document.getElementById('openSidebarBtn')?.addEventListener('click', (e) => {
+    e.preventDefault();
+    openSidebar();
+  });
+  document.getElementById('closeSidebarBtn')?.addEventListener('click', (e) => {
+    e.preventDefault();
+    closeSidebar();
+  });
+  document.getElementById('sidebarBackdrop')?.addEventListener('click', (e) => {
+    e.preventDefault();
+    closeSidebar();
+  });
+
+  // نموذج شاشة الإعداد الأولي
+  document.getElementById('onboardingForm')?.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const nameVal = (document.getElementById('userNameInput')?.value || '').trim();
+    const dateVal = (document.getElementById('examDateInput')?.value || '').trim();
+    const planVal = document.getElementById('onboardingPlanInput')?.value || state.profile.plan || 'month';
+
+    if (!nameVal) {
+      showToast('اكتب اسمك أو لقبك للمتابعة.');
+      return;
+    }
+
+    state.onboarded = true;
+    state.profile.name = nameVal;
+    if (dateVal) state.profile.examDate = dateVal;
+    state.profile.plan = planVal;
+    applyPlanToUnitsAndSections(planVal);
+    saveState();
+    syncScreens();
+    navigateTo('dashboard');
+  });
+
+  // نموذج الصفحة الشخصية
+  document.getElementById('profileForm')?.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const nameVal = (document.getElementById('profileNameInput')?.value || '').trim();
+    const dateVal = (document.getElementById('profileExamDateInput')?.value || '').trim();
+    const planVal = document.getElementById('profilePlanSelect')?.value || state.profile.plan || 'month';
+
+    if (!nameVal) {
+      showToast('الاسم مطلوب.');
+      return;
+    }
+
+    applyExamDateChange(dateVal || state.profile.examDate, {
+      name: nameVal,
+      planKey: planVal,
+      rerenderAll: true
+    });
+    showToast('تم حفظ بياناتك وتحديث الخطة والتاريخ.');
+  });
+
+  document.getElementById('settingsProfileForm')?.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const nameVal = (document.getElementById('settingsNameInput')?.value || '').trim();
+    const dateVal = (document.getElementById('settingsDateInput')?.value || '').trim();
+    if (!nameVal) {
+      showToast('الاسم مطلوب.');
+      document.getElementById('settingsNameInput')?.focus();
+      return;
+    }
+    if (!dateVal) {
+      showToast('حدد موعد الاختبار أولاً.');
+      document.getElementById('settingsDateInput')?.focus();
+      return;
+    }
+    applyExamDateChange(dateVal, { name: nameVal, rerenderAll: true });
+    showToast('تم حفظ بياناتك الشخصية.');
+  });
+
+  // تحديث تاريخ الاختبار من الإعدادات فوراً
+  const settingsDateEl = document.getElementById('settingsDateInput');
+  if (settingsDateEl) {
+    settingsDateEl.addEventListener('change', (e) => {
+      const val = e.target.value;
+      if (val && applyExamDateChange(val)) {
+        showToast('تم تحديث موعد الاختبار.');
+      }
+    });
   }
-  resetScrollToTop();
-  applyPlanToUnitsAndSections(state.profile.plan || 'month');
+
+  // منتقي الألوان في الإعدادات
+  const accentPicker = document.getElementById('accentColorPicker');
+  if (accentPicker) {
+    accentPicker.addEventListener('input', (e) => setAccentColor(e.target.value));
+    accentPicker.addEventListener('change', (e) => setAccentColor(e.target.value));
+  }
+
+  document.querySelectorAll('.accent-swatch-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const hex = btn.dataset.swatch;
+      if (hex) setAccentColor(hex);
+    });
+  });
+
+  // تهيئة المظهر والشاشات والمصادقة
   applyAppearance();
-  bindEvents();
   syncScreens();
-  await initAuthAndCloudSync();
-  resetScrollToTop();
+  initAuthAndCloudSync();
 });
+let selectedCustomDays = 30;
+
+function formatFutureDateISO(daysFromToday) {
+  const d = new Date();
+  d.setDate(d.getDate() + Number(daysFromToday));
+  const yyyy = d.getFullYear();
+  const mm = String(d.getMonth() + 1).padStart(2, '0');
+  const dd = String(d.getDate()).padStart(2, '0');
+  return `${yyyy}-${mm}-${dd}`;
+}
+
+function setCustomPlanDays(days) {
+  const clamped = Math.max(1, Math.min(90, parseInt(days, 10) || 1));
+  selectedCustomDays = clamped;
+
+  const display = document.getElementById('customDaysDisplay');
+  const slider = document.getElementById('customDaysSlider');
+  const targetBadge = document.getElementById('plansPreviewTargetDate');
+  const paceSummary = document.getElementById('planPaceSummary');
+
+  if (display) display.textContent = clamped;
+  if (slider) slider.value = clamped;
+  if (targetBadge) {
+    targetBadge.textContent = `موعد الاختبار المتوقع: ${formatFutureDateISO(clamped)}`;
+  }
+
+  if (paceSummary) {
+    if (clamped <= 5) paceSummary.textContent = 'وتيرة المذاكرة: مكثفة جداً (تركيز على التأسيس السريع والنماذج)';
+    else if (clamped <= 14) paceSummary.textContent = 'وتيرة المذاكرة: سريعة ومكثفة يومياً';
+    else if (clamped <= 30) paceSummary.textContent = 'وتيرة المذاكرة: متوازنة ومثالية لتغطية جميع الأقسام';
+    else paceSummary.textContent = 'وتيرة المذاكرة: مريحة مع وقت كافٍ للمراجعة وحل النماذج';
+  }
+
+  document.querySelectorAll('.preset-days-btn').forEach((btn) => {
+    const isMatch = Number(btn.dataset.presetDays) === clamped;
+    btn.classList.toggle('accent-btn', isMatch);
+    btn.classList.toggle('subtle-box', !isMatch);
+  });
+}
+
+function adjustCustomPlanDays(delta) {
+  setCustomPlanDays(selectedCustomDays + delta);
+}
+
+function applyCustomDaysPlan() {
+  const newExamDate = formatFutureDateISO(selectedCustomDays);
+
+  // ربط الخطة الأقرب تلقائياً حسب عدد الأيام
+  let mappedPlan = 'month';
+  if (selectedCustomDays <= 4) mappedPlan = 'quick';
+  else if (selectedCustomDays <= 10) mappedPlan = 'week';
+  else if (selectedCustomDays <= 20) mappedPlan = '15days';
+
+  // تحديث الحقول الموجودة في التطبيق وحفظها
+  const profileDate = document.getElementById('profileExamDateInput');
+  const settingsDate = document.getElementById('settingsDateInput');
+  const profilePlan = document.getElementById('profilePlanSelect');
+
+  if (profileDate) profileDate.value = newExamDate;
+  if (settingsDate) settingsDate.value = newExamDate;
+  if (profilePlan) profilePlan.value = mappedPlan;
+
+  if (typeof state !== 'undefined' && state.profile) {
+    state.profile.examDate = newExamDate;
+    state.profile.plan = mappedPlan;
+    if (typeof saveState === 'function') saveState();
+    if (typeof renderAll === 'function') renderAll();
+  }
+
+  if (typeof showToast === 'function') {
+    showToast(`تم اعتماد خطة ${selectedCustomDays} يوم (الاختبار: ${newExamDate})`);
+  }
+  if (typeof navigateTo === 'function') {
+    navigateTo('dashboard');
+  }
+}
